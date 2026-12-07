@@ -1,98 +1,120 @@
 {
-  "id": "archive-org",
-  "name": "Internet Archive",
-  "version": "1.4.2",
-  "apiVersion": 3,
+  "id": "xjing",
+  "name": "Xjing",
+  "version": "0.1.0",
+  "apiVersion": 14,
   "entry": "plugin.js",
-  "description": "Películas de dominio público y televisión clásica de archive.org",
-  "author": "kinotvapp",
-  "homepage": "https://github.com/kinotvapp/kino-plugin-archive",
-  "hosts": [
-    "archive.org",
-    "*.archive.org"
-  ],
-  "capabilities": [
-    "search",
-    "home",
-    "browse",
-    "episodes",
-    "resolve",
-    "download"
-  ],
-  "color": "#E0A030",
   "icon": "icon.png",
+  "description": "X (Twitter) dentro de Kino. Inicia sesión con tu cuenta y mira los vídeos y fotos de tus Elementos guardados y de tu Inicio. Cada vídeo se reproduce con una URL fresca de X y tus fotos se abran como títulos propios.",
+  "color": "#1D9BF0",
+  "author": "Susejing",
+  "creator": "susejlegend",
+  "homepage": "https://github.com/Susejing/Xjing",
+  "theme": {
+    "accent": "#1D9BF0",
+    "onAccent": "#FFFFFF",
+    "background": "#0A0F16",
+    "surface": "#16202B",
+    "highlight": "#F2F6FA"
+  },
+  "hosts": ["x.com", "twitter.com", "api.x.com", "api.twitter.com", "abs.twimg.com", "pbs.twimg.com", "video.twimg.com", "cdn.syndication.twimg.com"],
+  "capabilities": ["home", "browse", "search", "resolve", "schedule", "storageLarge"],
+  "jobs": [
+    {
+      "id": "refrescar",
+      "label": { "es": "Refrescar el Inicio y los guardados", "en": "Refresh Home and bookmarks" },
+      "everyMin": 60,
+      "everyOptions": [15, 30, 60, 120, 360, 720],
+      "enabledBy": "segundoplano"
+    }
+  ],
+  "enhancements": { "20": { "visualBrowser": true } },
   "settings": [
     {
-      "key": "url1",
-      "label": "Dirección 1",
-      "type": "url",
-      "hint": "https://archive.org/details/… o una búsqueda"
+      "key": "cuenta",
+      "label": "Tu cuenta de X",
+      "labelEn": "Your X account",
+      "type": "section",
+      "hint": "Entra para ver tus Elementos guardados y tu Inicio. La sesión queda aquí.",
+      "hintEn": "Sign in to see your Bookmarks and Home. The session stays on this device."
     },
     {
-      "key": "cat1",
-      "label": "Categoría 1",
+      "key": "link",
+      "label": "Iniciar sesión en X",
+      "labelEn": "Sign in to X",
+      "type": "action"
+    },
+    {
+      "key": "cookies",
+      "label": "Sesión (cookies auth_token y ct0)",
+      "labelEn": "Session (auth_token and ct0 cookies)",
+      "type": "password",
+      "hint": "auth_token=…; ct0=…",
+      "hintEn": "auth_token=…; ct0=…"
+    },
+    {
+      "key": "estado",
+      "label": "Sesión",
+      "labelEn": "Session",
+      "type": "status"
+    },
+    {
+      "key": "ayuda",
+      "label": "Cómo iniciar sesión",
+      "labelEn": "How to sign in",
+      "type": "help",
+      "title": "Iniciar sesión en X",
+      "titleEn": "Sign in to X",
+      "body": "1. Toca «Iniciar sesión en X»: se abre una ventana de X dentro de Kino. Entra y espera a que se cierre sola: Kino guarda la sesión.\n\n2. Si tu aparato no abre la ventana (TV sin WebView), pega las cookies a mano: x.com en el navegador del computador con la sesión iniciada, F12 ▸ Application ▸ Cookies ▸ https://x.com, copia auth_token y ct0 y pégalos arriba así: auth_token=AAA…; ct0=BBB…\n\nLas cookies son la llave de tu cuenta: no las compartas.",
+      "bodyEn": "1. Tap «Sign in to X»: an X window opens inside Kino. Sign in and wait for it to close; Kino keeps the session.\n\n2. If your device can't open the window, paste the cookies by hand: sign in at x.com on your computer, F12 ▸ Application ▸ Cookies ▸ https://x.com, copy auth_token and ct0 and paste them above as auth_token=AAA…; ct0=BBB…\n\nCookies are the key to your account: never share them."
+    },
+    {
+      "key": "logout",
+      "label": "Cerrar sesión",
+      "labelEn": "Sign out",
+      "type": "action",
+      "confirm": "¿Cerrar la sesión de X en este plugin?",
+      "confirmEn": "Sign out of X in this plugin?"
+    },
+    {
+      "key": "reproduccion",
+      "label": "Reproducción",
+      "labelEn": "Playback",
+      "type": "section"
+    },
+    {
+      "key": "calidad",
+      "label": "Calidad del video",
+      "labelEn": "Video quality",
+      "type": "select",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "La mejor copia", "labelEn": "Best copy" },
+        { "value": "bajo", "label": "Ahorro de datos", "labelEn": "Data saver" }
+      ]
+    },
+    {
+      "key": "segundoplano",
+      "label": "Refresco en segundo plano",
+      "labelEn": "Background refresh",
+      "type": "toggle",
+      "default": true,
+      "hint": "Actualiza el Inicio y tus guardados para la búsqueda",
+      "hintEn": "Refreshes your Home and bookmarks for search"
+    },
+    {
+      "key": "queryId",
+      "label": "Identificador de la API (avanzado)",
+      "labelEn": "API identifier (advanced)",
       "type": "text",
-      "hint": "Opcional: nombre de la fila en el Home"
+      "hint": "Vacío está bien. Si algo da 404: pega bookmarks:código",
+      "hintEn": "Leave empty. If something 404s: paste bookmarks:code"
     },
     {
-      "key": "url2",
-      "label": "Dirección 2",
-      "type": "url",
-      "hint": "https://archive.org/details/… o una búsqueda"
-    },
-    {
-      "key": "cat2",
-      "label": "Categoría 2",
-      "type": "text",
-      "hint": "Opcional: nombre de la fila en el Home"
-    },
-    {
-      "key": "url3",
-      "label": "Dirección 3",
-      "type": "url",
-      "hint": "https://archive.org/details/… o una búsqueda"
-    },
-    {
-      "key": "cat3",
-      "label": "Categoría 3",
-      "type": "text",
-      "hint": "Opcional: nombre de la fila en el Home"
-    },
-    {
-      "key": "url4",
-      "label": "Dirección 4",
-      "type": "url",
-      "hint": "https://archive.org/details/… o una búsqueda"
-    },
-    {
-      "key": "cat4",
-      "label": "Categoría 4",
-      "type": "text",
-      "hint": "Opcional: nombre de la fila en el Home"
-    },
-    {
-      "key": "url5",
-      "label": "Dirección 5",
-      "type": "url",
-      "hint": "https://archive.org/details/… o una búsqueda"
-    },
-    {
-      "key": "cat5",
-      "label": "Categoría 5",
-      "type": "text",
-      "hint": "Opcional: nombre de la fila en el Home"
-    },
-    {
-      "key": "url6",
-      "label": "Dirección 6",
-      "type": "url",
-      "hint": "https://archive.org/details/… o una búsqueda"
-    },
-    {
-      "key": "cat6",
-      "label": "Categoría 6",
-      "type": "text",
-      "hint": "Opcional: nombre de la fila en el Home"
+      "key": "limpiar",
+      "label": "Limpiar la caché y el catálogo",
+      "labelEn": "Clear cache and catalog",
+      "type": "action"
     }
   ]
 }
