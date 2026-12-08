@@ -307,6 +307,7 @@ function idsConsulta() {
   return {
     Bookmarks: ops.Bookmarks || SEMILLA_BOOKMARKS,
     HomeTimeline: ops.HomeTimeline || SEMILLA_HOME,
+    Search: ops.Search || "",
     Likes: ops.Likes || ""
   };
 }
@@ -354,7 +355,8 @@ var ultimaBusqueda = { at: 0, ids: null };
 // X no publica sus identificadores: se leen de los paquetes de su propia web.
 // Es de mejor esfuerzo; si falla quedan la semilla y el escape manual.
 async function descubrirIds() {
-  if (ultimaBusqueda.ids && Date.now() - ultimaBusqueda.at < 90000) return ultimaBusqueda.ids;
+  var enfriar = ultimaBusqueda.ids && ultimaBusqueda.ids.Likes ? 90000 : 20000;
+  if (ultimaBusqueda.ids && Date.now() - ultimaBusqueda.at < enfriar) return ultimaBusqueda.ids;
   var hallados = { Bookmarks: "", HomeTimeline: "", Search: "", Likes: "" };
   var inicio = Date.now();
 
@@ -367,8 +369,8 @@ async function descubrirIds() {
   }
 
   function escanear(texto) {
-    var ids = ["Bookmarks", "HomeTimeline", "SearchTimeline", "Likes"];
-    var destinos = ["Bookmarks", "HomeTimeline", "Search", "Likes"];
+    var ids = ["Bookmarks", "HomeTimeline", "SearchTimeline", "LikesTimeline", "Likes"];
+    var destinos = ["Bookmarks", "HomeTimeline", "Search", "Likes", "Likes"];
     for (var k = 0; k < ids.length; k++) {
       var id = buscarOperacionEn(texto, ids[k]);
       if (id && !hallados[destinos[k]]) hallados[destinos[k]] = id;
@@ -392,7 +394,7 @@ async function descubrirIds() {
       cuerpos.push(cuerpo);
       escanear(cuerpo);
     } catch (e) { continue; }
-    if (hallados.Bookmarks && hallados.HomeTimeline && hallados.Search) break;
+    if (hallados.Bookmarks && hallados.HomeTimeline && hallados.Search && hallados.Likes) break;
   }
 
   // 2) X sacó algunas consultas de main: viven en paquetes que la página
@@ -421,7 +423,7 @@ async function descubrirIds() {
           escanear(rp.text());
         } catch (e) { continue; }
       }
-      if (hallados.Bookmarks && hallados.HomeTimeline && hallados.Search) break;
+      if (hallados.Bookmarks && hallados.HomeTimeline && hallados.Search && hallados.Likes) break;
     }
   }
 
@@ -459,6 +461,7 @@ async function paginaDe(nombre, id, cursor, opciones) {
   var op = opciones || {};
   var variables = { count: op.count || 40, includePromotedContent: false };
   if (cursor) variables.cursor = cursor;
+  if (op.extra) { for (var kExtra in op.extra) variables[kExtra] = op.extra[kExtra]; }
   var url = consultaLinea(nombre, variables, id);
   var r = await pedirX(url, { timeoutMs: op.timeoutMs || 15000 });
 
@@ -466,7 +469,8 @@ async function paginaDe(nombre, id, cursor, opciones) {
   if (r.status === 400 || r.status === 404 || r.status === 422) {
     var nuevos = await descubrirIds();
     var fresco = nombre === "Bookmarks" ? nuevos.Bookmarks
-      : nombre === "Likes" ? nuevos.Likes
+      : nombre === "Likes" || nombre === "LikesTimeline" ? nuevos.Likes
+      : nombre === "SearchTimeline" ? nuevos.Search
       : nuevos.HomeTimeline;
     if (fresco && fresco !== id) {
       url = consultaLinea(nombre, variables, fresco);
@@ -511,7 +515,7 @@ function paginaInicio(cursor, opciones) {
 function paginaMeGusta(cursor, opciones) {
   var id = idsConsulta().Likes;
   if (!id) return null;
-  return paginaDe("Likes", id, cursor, opciones);
+  return paginaDe("LikesTimeline", id, cursor, opciones);
 }
 
 // ---------------------------------------------------------------------------
@@ -1166,10 +1170,10 @@ export async function browse(ref, cursor) {
   }
   var fuente = esInicio ? "HomeTimeline" : esGuardados ? "Bookmarks" : "Likes";
   var pag = esInicio
-    ? await paginaInicio(cursor || null, { count: 30, timeoutMs: 14000 })
+    ? await paginaInicio(cursor || null, { count: 40, timeoutMs: 14000 })
     : esGuardados
-      ? await paginaGuardados(cursor || null, { count: 30, timeoutMs: 14000 })
-      : await paginaMeGusta(cursor || null, { count: 30, timeoutMs: 14000 });
+      ? await paginaGuardados(cursor || null, { count: 40, timeoutMs: 14000 })
+      : await paginaMeGusta(cursor || null, { count: 40, timeoutMs: 14000 });
   if (!pag) {
     throw kino.error("not_found", "likes sin id", {
       userMessage: "Xjing todavía no conoce el identificador de «Likes» de tu cuenta. " +
@@ -1188,8 +1192,26 @@ export async function search(query) {
   var palabras = texto.toLowerCase().split(/\s+/).filter(function (w) { return w.length > 0; });
   if (!palabras.length) return [];
 
-  // Búsqueda local sobre lo ya cargado (la búsqueda real de X llega en una
-  // versión próxima: hoy su GraphQL de búsqueda rechaza clientes externos).
+  // Búsqueda REAL de X: SearchTimeline con tu sesión (id descubierto de su
+  // web). Sin id, o si X la rechaza, cae en la búsqueda local de abajo.
+  try {
+    if (conSesion()) {
+      var idBusqueda = idsConsulta().Search;
+      if (idBusqueda) {
+        var pagBusqueda = await paginaDe("SearchTimeline", idBusqueda, null, {
+          count: 40, timeoutMs: 14000,
+          extra: { rawQuery: texto, product: "Top", querySource: "typed_query" }
+        });
+        var leidaBusqueda = paginaAItems(pagBusqueda, "SearchTimeline");
+        var itemsBusqueda = soloVideos(leidaBusqueda.items);
+        if (itemsBusqueda.length) return itemsBusqueda;
+      }
+    }
+  } catch (e) {
+    kino.log("search:", e && e.code);
+  }
+
+  // Respaldo: búsqueda local sobre lo ya cargado.
   var cat = leerCatalogo();
   var out = [];
   for (var i = 0; i < cat.items.length && out.length < 60; i++) {
@@ -1390,7 +1412,7 @@ function pantallaFoto(s, d) {
         onSwipeLeft: { event: "fotoNext" },
         onSwipeRight: { event: "fotoPrev" },
         children: [
-          { type: "Image", key: "shareImg", url: urlGrande, aspect: "1:1", fit: "contain" },
+          { type: "Image", key: "shareImg", url: urlGrande, fit: "width" },
           {
             type: "Row", gap: 8, children: [
               { type: "OutlinedButton", key: "prevFoto", labelText: "← Anterior", onPressed: { event: "fotoPrev" } },
