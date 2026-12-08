@@ -1,6 +1,27 @@
 // ============================================================================
 // XJING — X (Twitter) dentro de Kino · por Susejing
-// v0.2.0 «COMO UNA APP»
+// v0.2.1 «EL INICIO VIVO + EL TRUCO DE GALLERY»
+//
+// Cambios 0.2.1 (el teléfono: pantalla abierta y Fotos OK, pero el Inicio
+// quedaba en blanco con solo el botón Recargar):
+//   · CAUSA RAÍZ del Inicio vacío: los items de los rieles son KinoItem y
+//     KinoItem EXIGE id (^[A-Za-z0-9._~-]{1,128}$): sin él Kino descarta
+//     CADA item y el riel se pinta vacío. aItemsDeCarrusel ahora manda el id.
+//   · Botones SIEMPRE con la forma { event: … }: el onPressed string plano
+//     no dispara el evento (lección de Gallery 1.0.7).
+//   · Pestaña nueva FAVORITOS: los vídeos de los tuits con ❤ (Me gusta),
+//     con «Ver más» hacia browse(lk) y botón que busca el identificador
+//     de Likes cuando Xjing no lo tiene todavía.
+//   · VISOR DE FOTOS (el truco de Gallery): tocar una foto de la cuadrícula
+//     abre el detalle con AppBar y flecha de vuelta, zoom con dedos
+//     (apiVersion 19 → Xjing sube a 20), Anterior/Siguiente con vuelta
+//     circular (botones y swipe) y «Guardar imagen» (share de la 17: Kino
+//     dibuja la imagen y abre la hoja de compartir del sistema).
+//   · Diagnóstico en pantalla (instrumento de Gallery 1.2.0): si screen o
+//     screenEvent revientan, el teléfono muestra el error real en vez de la
+//     página genérica de Kino.
+//   · apiVersion 14 → 20 (zoom/share/flecha atrás) y visualBrowser pasa a
+//     campo propio del manifiesto.
 //
 // Cambios 0.2.0:
 //   · PANTALLA PROPIA (capability "screen", como Bilibili y AniJing): una
@@ -1245,15 +1266,30 @@ export async function resolve(ref) {
 }
 
 // ---------------------------------------------------------------------------
-// PANTALLA PROPIA (capability "screen", manifest screen): una app de tres
-// pestañas dentro de Kino, al estilo de las pantallas de Bilibili y AniJing.
+// PANTALLA PROPIA (capability "screen", manifest screen): una app de cuatro
+// pestañas dentro de Kino, al estilo de las pantallas de Bilibili, AniJing y
+// Gallery.
 //   ▸ Inicio: carruseles de Inicio, Guardados y Me gusta (solo vídeos).
-//   ▸ Fotos: la cuadrícula «Fotos de X» con las fotos del catálogo (que la
-//     0.1.2 venía reservando con foto: true).
+//   ▸ Favoritos: los vídeos de los tuits con ❤ (Me gusta), con «Ver más».
+//   ▸ Fotos: la cuadrícula «Fotos de X» + el visor con zoom del truco de
+//     Gallery (AppBar con flecha, Anterior/Siguiente, swipe y «Guardar
+//     imagen» con share).
 //   ▸ Cuenta: quién entró, recargar, vaciar caché y cerrar sesión.
-// El primer evento es el reservado «open»: sin datos se dibujan Skeletons y
-// la carga llena el estado, como hace Bilibili.
+// LECCIONES DE GALLERY APLICADAS:
+//   · Los items de rieles/grid son KinoItem y KinoItem EXIGE id: sin él Kino
+//     descarta cada item y el riel se pinta vacío (el Inicio en blanco).
+//   · onPressed/onTap SIEMPRE en forma de objeto { event: … }: el string
+//     plano no dispara el evento.
+//   · El evento «open» paga la red primero y nada más; catálogo y fotos del
+//     storage van al final.
+//   · screen y screenEvent son wrappers con try/catch que pintan el error
+//     real en pantalla (el «instrumento»): nunca una pantalla muda.
 // ---------------------------------------------------------------------------
+
+function limpiarId(valor) {
+  var limpio = String(valor || "").replace(/[^A-Za-z0-9._~-]/g, "").slice(0, 128);
+  return limpio || "it";
+}
 
 function fotosDelCatalogo(limite) {
   var cat = leerCatalogo().items || [];
@@ -1265,12 +1301,15 @@ function fotosDelCatalogo(limite) {
   return out;
 }
 
+// KinoItem: id OBLIGATORIO (^[A-Za-z0-9._~-]{1,128}$) + ref + title + kind.
+// Sin el id, Kino descarta el item y el carrusel sale vacío (0.2.0 en el
+// teléfono quedó así: Inicio en blanco con solo el botón Recargar).
 function aItemsDeCarrusel(items, limite) {
   var out = [];
   for (var i = 0; i < items.length && out.length < (limite || 20); i++) {
     var it = items[i];
     if (!it || !it.ref || !it.title) continue;
-    var limpio = { title: it.title, ref: it.ref, kind: "movie" };
+    var limpio = { id: limpiarId(it.id || it.ref), ref: it.ref, title: it.title, kind: "movie" };
     if (it.poster) limpio.poster = it.poster;
     if (it.backdrop) limpio.backdrop = it.backdrop;
     if (it.handle) limpio.subtitle = "@" + it.handle;
@@ -1281,12 +1320,17 @@ function aItemsDeCarrusel(items, limite) {
   return out;
 }
 
+// Carga de datos de la pantalla. REGLA DE GALLERY: la red PRIMERO (tres
+// páginas en paralelo) y el catálogo del storage AL FINAL, jamás delante.
 async function cargarPantalla() {
   var data = {
     cuenta: cuentaGuardada() || handleDelCatalogo(),
-    inicio: [], guardados: [], gustan: [], fotos: fotosDelCatalogo(48), diag: []
+    inicio: [], guardados: [], gustan: [], fotos: [], diag: [], likesSinId: false
   };
-  if (!conSesion()) return data;
+  if (!conSesion()) {
+    data.fotos = fotosDelCatalogo(48);
+    return data;
+  }
 
   var colas = await Promise.allSettled([
     paginaInicio(null, { count: 20, timeoutMs: 12000 }),
@@ -1306,90 +1350,192 @@ async function cargarPantalla() {
       data.diag.push(claves[i] + ": " + (e && e.code || "?"));
     }
   }
+  data.likesSinId = !idsConsulta().Likes;
+  data.fotos = fotosDelCatalogo(48);
   return data;
 }
 
 function pantallaVacia() {
   return {
     cuenta: cuentaGuardada() || handleDelCatalogo(),
-    inicio: [], guardados: [], gustan: [], fotos: fotosDelCatalogo(48), diag: []
+    inicio: [], guardados: [], gustan: [], fotos: fotosDelCatalogo(48), diag: [], likesSinId: !idsConsulta().Likes
   };
 }
 
-export function screen(ctx) {
+// El visor de una foto (el truco de Gallery): AppBar con flecha de vuelta,
+// scroll con zoom (apiVersion 19), Anterior/Siguiente con vuelta circular
+// (botones y swipe) y «Guardar imagen» (share: Kino dibuja el nodo Image
+// marcado con la llave y abre la hoja de compartir del sistema).
+function pantallaFoto(s, d) {
+  var n = d.fotos.length;
+  var i = typeof s.vista === "number" ? ((s.vista % n) + n) % n : 0;
+  var foto = d.fotos[i];
+  var urlGrande = String(foto.poster || "").replace("?name=small", "?name=large");
+  return {
+    type: "Scaffold",
+    appBar: {
+      type: "AppBar",
+      mergeWithKinoBar: true,
+      dense: true,
+      title: "Foto " + (i + 1) + " de " + n,
+      leading: { type: "IconButton", icon: "arrow_back", labelText: "Volver", onPressed: { event: "cerrarFoto" } }
+    },
+    body: {
+      type: "SingleChildScrollView",
+      zoom: true,
+      children: [{
+        type: "Column",
+        gap: 10,
+        padding: 12,
+        onSwipeLeft: { event: "fotoNext" },
+        onSwipeRight: { event: "fotoPrev" },
+        children: [
+          { type: "Image", key: "shareImg", url: urlGrande, aspect: "1:1", fit: "contain" },
+          {
+            type: "Row", gap: 8, children: [
+              { type: "OutlinedButton", key: "prevFoto", labelText: "← Anterior", onPressed: { event: "fotoPrev" } },
+              { type: "OutlinedButton", key: "nextFoto", labelText: "Siguiente →", onPressed: { event: "fotoNext" } }
+            ]
+          },
+          { type: "ElevatedButton", key: "guardarFoto", labelText: "Guardar imagen en la galería", icon: "download", onPressed: { event: "shareImg" } },
+          { type: "TextButton", key: "cerrarFotoBtn", labelText: "Volver a la cuadrícula", onPressed: { event: "cerrarFoto" } }
+        ]
+      }]
+    }
+  };
+}
+
+function pestañaFotos(d) {
+  var kids = [
+    { type: "Text", text: "Fotos de X", style: "h4" },
+    { type: "Text", text: "Las fotos de tus Elementos guardados y de lo que te gusta. Toca una para verla grande, con zoom, pasar a la siguiente y guardarla.", style: "caption" }
+  ];
+  if (d.fotos.length) {
+    var cuadros = [];
+    for (var f = 0; f < d.fotos.length; f++) {
+      cuadros.push({
+        type: "Card",
+        flush: true,
+        onTap: { event: "openFoto", arg: String(f) },
+        children: [{ type: "Image", url: d.fotos[f].poster, aspect: "1:1", fit: "cover" }]
+      });
+    }
+    kids.push({ type: "GridView", columns: 3, children: cuadros });
+  } else {
+    kids.push({
+      type: "emptyState",
+      title: "Todavía no hay fotos",
+      text: "Abre el Inicio del plugin: cada publicación con foto que Xjing vea entra a esta cuadrícula.",
+      icon: "bookmark"
+    });
+  }
+  return kids;
+}
+
+function pestañaFavoritos(d) {
+  var kids = [
+    { type: "Text", text: "Mis vídeos favoritos", style: "h4" },
+    { type: "Text", text: "Los vídeos de los tuits que marcaste con ❤ en X. También salen en la fila «Xjing · Me gusta» del Inicio de Kino.", style: "caption" }
+  ];
+  var items = aItemsDeCarrusel(d.gustan, 30);
+  if (items.length) {
+    // ref «lk»: Kino dibuja el «Ver más» del carrusel hacia browse(lk).
+    kids.push({ type: "titleRail", title: "Me gusta", items: items, ref: "lk", key: "rail-fav" });
+  } else if (d.likesSinId) {
+    kids.push({
+      type: "emptyState",
+      title: "Falta el identificador de Me gusta",
+      text: "Xjing todavía no conoce el código que X usa para tu lista de Me gusta. Toca el botón: lo busca en la web de X (tarda unos segundos).",
+      icon: "heart"
+    });
+    kids.push({ type: "ElevatedButton", key: "descubrirBtn", labelText: "Buscar el identificador ahora", icon: "search", onPressed: { event: "descubrir", timeoutMs: 30000 } });
+  } else {
+    kids.push({
+      type: "emptyState",
+      title: "Nada por aquí todavía",
+      text: "Cuando marques vídeos con ❤ en X, aparecen aquí.",
+      icon: "heart"
+    });
+  }
+  kids.push({ type: "TextButton", key: "recargarFav", labelText: "Recargar", icon: "refresh", onPressed: { event: "recargar" } });
+  return kids;
+}
+
+function pestañaCuenta(d) {
+  var kids = [];
+  if (d.cuenta) {
+    kids.push({ type: "Text", text: "Conectado como @" + d.cuenta, style: "h4" });
+    kids.push({
+      type: "Text",
+      text: "Los vídeos se ven en las filas del Inicio de Kino o en las pestañas de esta pantalla; desde el reproductor puedes DESCARGAR el vídeo al aparato. Las fotos viven en la pestaña Fotos.",
+      style: "caption"
+    });
+  } else {
+    kids.push({
+      type: "emptyState",
+      title: "Sin sesión",
+      text: "Vincula tu cuenta en Ajustes ▸ Xjing ▸ Iniciar sesión en X para ver tu Inicio, tus Elementos guardados, tus Me gusta y tus fotos.",
+      icon: "person"
+    });
+  }
+  for (var dg = 0; dg < (d.diag || []).length; dg++) {
+    kids.push({ type: "Text", text: String(d.diag[dg]).slice(0, 200), style: "caption" });
+  }
+  kids.push({ type: "Divider" });
+  kids.push({ type: "TextButton", key: "recargarCta", labelText: "Recargar", icon: "refresh", onPressed: { event: "recargar" } });
+  kids.push({ type: "TextButton", key: "limpiarCta", labelText: "Vaciar caché y catálogo", icon: "delete", onPressed: { event: "limpiar" } });
+  if (d.cuenta || conSesion()) {
+    kids.push({ type: "TextButton", key: "salirCta", labelText: "Cerrar sesión de X", icon: "lock", onPressed: { event: "salir" } });
+  }
+  return kids;
+}
+
+function pestañaInicio(d) {
+  var kids = [];
+  var rieles = 0;
+  if (d.inicio.length) { kids.push({ type: "titleRail", title: "Inicio de X", items: aItemsDeCarrusel(d.inicio), ref: "tl", key: "rail-i" }); rieles++; }
+  if (d.guardados.length) { kids.push({ type: "titleRail", title: "Elementos guardados", items: aItemsDeCarrusel(d.guardados), ref: "bm", key: "rail-g" }); rieles++; }
+  if (d.gustan.length) { kids.push({ type: "titleRail", title: "Me gusta", items: aItemsDeCarrusel(d.gustan), ref: "lk", key: "rail-m" }); rieles++; }
+  if (!rieles) {
+    kids.push({
+      type: "emptyState",
+      title: d.cuenta ? "Nada por aquí todavía" : "Sin sesión",
+      text: d.cuenta
+        ? "Cuando tu Inicio, tus Elementos guardados o tus Me gusta traigan vídeos, aparecen aquí."
+        : "Vincula tu cuenta en Ajustes ▸ Xjing ▸ Iniciar sesión en X.",
+      icon: d.cuenta ? "info" : "person"
+    });
+  }
+  // Diagnóstico veraz: si una fuente falló, se ve aquí (lección Gallery 1.0.9).
+  for (var dg = 0; dg < (d.diag || []).length; dg++) {
+    kids.push({ type: "Text", text: String(d.diag[dg]).slice(0, 200), style: "caption" });
+  }
+  kids.push({ type: "TextButton", key: "recargarIni", labelText: "Recargar", icon: "refresh", onPressed: { event: "recargar" } });
+  return kids;
+}
+
+function pantallaReal(ctx) {
   var s = (ctx && ctx.state) || {};
   var d = s.data;
-  var tab = s.tab === "fotos" ? "fotos" : s.tab === "cuenta" ? "cuenta" : "inicio";
-  var cuerpo = [];
+  var tab = s.tab === "fotos" ? "fotos" : s.tab === "favoritos" ? "favoritos" : s.tab === "cuenta" ? "cuenta" : "inicio";
 
+  // Visor de foto activo: su propio Scaffold con AppBar (truco de Gallery).
+  if (tab === "fotos" && d && d.fotos.length && typeof s.vista === "number") return pantallaFoto(s, d);
+
+  var cuerpo = [];
+  if (s.diagEvento) {
+    cuerpo.push({ type: "Text", text: "Diagnóstico: " + String(s.diagEvento).slice(0, 200), style: "caption" });
+  }
   if (!d) {
     for (var sk = 0; sk < 3; sk++) cuerpo.push({ type: "Skeleton", shape: "block", lines: 2 });
   } else if (tab === "fotos") {
-    cuerpo.push({ type: "Text", text: "Fotos de X", style: "h4" });
-    cuerpo.push({
-      type: "Text",
-      text: "Las fotos de tus Elementos guardados y de lo que te gusta. Toca un vídeo en las filas para reproducirlo; las fotos se miran aquí.",
-      style: "caption"
-    });
-    if (d.fotos.length) {
-      var cuadros = [];
-      for (var f = 0; f < d.fotos.length; f++) {
-        cuadros.push({
-          type: "Card",
-          flush: true,
-          children: [{ type: "Image", url: d.fotos[f].poster, aspect: "1:1", fit: "cover" }]
-        });
-      }
-      cuerpo.push({ type: "GridView", columns: 3, children: cuadros });
-    } else {
-      cuerpo.push({
-        type: "emptyState",
-        title: "Todavía no hay fotos",
-        text: "Abre el Inicio del plugin: cada publicación con foto que Xjing vea entra a esta cuadrícula.",
-        icon: "bookmark"
-      });
-    }
+    cuerpo = cuerpo.concat(pestañaFotos(d));
+  } else if (tab === "favoritos") {
+    cuerpo = cuerpo.concat(pestañaFavoritos(d));
   } else if (tab === "cuenta") {
-    if (d.cuenta) {
-      cuerpo.push({ type: "Text", text: "Conectado como @" + d.cuenta, style: "h4" });
-      cuerpo.push({
-        type: "Text",
-        text: "Los vídeos se ven en las filas del Inicio de Kino o aquí mismo; desde el reproductor puedes DESCARGAR el vídeo al aparato. Las fotos viven en la pestaña Fotos.",
-        style: "caption"
-      });
-    } else {
-      cuerpo.push({
-        type: "emptyState",
-        title: "Sin sesión",
-        text: "Vincula tu cuenta en Ajustes ▸ Xjing ▸ Iniciar sesión en X para ver tu Inicio, tus Elementos guardados y tus Me gusta.",
-        icon: "person"
-      });
-    }
-    for (var dg = 0; dg < (d.diag || []).length; dg++) {
-      cuerpo.push({ type: "Text", text: String(d.diag[dg]).slice(0, 200), style: "caption" });
-    }
-    cuerpo.push({ type: "Divider" });
-    cuerpo.push({ type: "TextButton", labelText: "Recargar", icon: "refresh", onPressed: "recargar" });
-    cuerpo.push({ type: "TextButton", labelText: "Vaciar caché y catálogo", icon: "delete", onPressed: "limpiar" });
-    if (d.cuenta || conSesion()) {
-      cuerpo.push({ type: "TextButton", labelText: "Cerrar sesión de X", icon: "lock", onPressed: "salir" });
-    }
+    cuerpo = cuerpo.concat(pestañaCuenta(d));
   } else {
-    var rieles = 0;
-    if (d.inicio.length) { cuerpo.push({ type: "titleRail", title: "Inicio de X", items: aItemsDeCarrusel(d.inicio), key: "rail-i" }); rieles++; }
-    if (d.guardados.length) { cuerpo.push({ type: "titleRail", title: "Elementos guardados", items: aItemsDeCarrusel(d.guardados), key: "rail-g" }); rieles++; }
-    if (d.gustan.length) { cuerpo.push({ type: "titleRail", title: "Me gusta", items: aItemsDeCarrusel(d.gustan), key: "rail-m" }); rieles++; }
-    if (!rieles) {
-      cuerpo.push({
-        type: "emptyState",
-        title: d.cuenta ? "Nada por aquí todavía" : "Sin sesión",
-        text: d.cuenta
-          ? "Cuando tu Inicio, tus Elementos guardados o tus Me gusta traigan vídeos, aparecen aquí."
-          : "Vincula tu cuenta en Ajustes ▸ Xjing ▸ Iniciar sesión en X.",
-        icon: d.cuenta ? "info" : "person"
-      });
-    }
-    cuerpo.push({ type: "TextButton", labelText: "Recargar", icon: "refresh", onPressed: "recargar" });
+    cuerpo = cuerpo.concat(pestañaInicio(d));
   }
 
   return {
@@ -1402,6 +1548,7 @@ export function screen(ctx) {
       type: "NavigationBar",
       items: [
         { key: "inicio", icon: "home", label: "Inicio" },
+        { key: "favoritos", icon: "heart", label: "Favoritos" },
         { key: "fotos", icon: "bookmark", label: "Fotos" },
         { key: "cuenta", icon: "person", label: "Cuenta" }
       ],
@@ -1411,19 +1558,19 @@ export function screen(ctx) {
   };
 }
 
-export async function screenEvent(ev) {
+async function eventoReal(ev) {
   var e = ev || {};
   if (e.name === "tab") {
-    var v = e.value === "fotos" ? "fotos" : e.value === "cuenta" ? "cuenta" : "inicio";
-    var state = { tab: v };
-    if (v !== "cuenta" && !(e.state && e.state.data)) {
+    var v = e.value === "fotos" ? "fotos" : e.value === "favoritos" ? "favoritos" : e.value === "cuenta" ? "cuenta" : "inicio";
+    var state = { tab: v, vista: null };
+    if ((v === "inicio" || v === "favoritos") && !(e.state && e.state.data)) {
       try { state.data = await cargarPantalla(); } catch (err) { state.data = pantallaVacia(); }
     }
     return { state: state };
   }
   if (e.name === "open" || e.name === "recargar") {
     try {
-      return { state: { data: await cargarPantalla() } };
+      return { state: { data: await cargarPantalla(), vista: null } };
     } catch (err) {
       return {
         state: { data: pantallaVacia() },
@@ -1431,50 +1578,41 @@ export async function screenEvent(ev) {
       };
     }
   }
+  if (e.name === "descubrir") {
+    try { await descubrirIds(); } catch (err) { /* el resultado manda */ }
+    try {
+      var data = await cargarPantalla();
+      return {
+        state: { data: data, tab: "favoritos", vista: null },
+        toast: data.gustan.length
+          ? { text: "Me gusta listo.", role: "success" }
+          : { text: "X no dio el identificador; reintenta más tarde.", role: "warning" }
+      };
+    } catch (err) {
+      return { state: { diagEvento: String((err && err.message) || err).slice(0, 200) } };
+    }
+  }
+  if (e.name === "openFoto") {
+    var ix = parseInt(e.arg, 10);
+    if (isNaN(ix) || ix < 0) ix = 0;
+    return { state: { vista: ix } };
+  }
+  if (e.name === "cerrarFoto") return { state: { vista: null } };
+  if (e.name === "fotoNext" || e.name === "fotoPrev") {
+    var d = (e.state && e.state.data) || null;
+    var n = d && d.fotos ? d.fotos.length : 0;
+    if (!n) return null;
+    var actual = typeof e.state.vista === "number" ? e.state.vista : 0;
+    var nuevo = e.name === "fotoNext" ? (actual + 1) % n : (actual - 1 + n) % n;
+    return { state: { vista: nuevo } };
+  }
+  if (e.name === "shareImg") return { share: { key: "shareImg" } };
   if (e.name === "limpiar") {
     kino.storage.remove(MEDIA_KEY);
     kino.storage.remove(CATALOG_KEY);
     try {
-      return { state: { data: await cargarPantalla() }, toast: { text: "Caché y catálogo vaciados." } };
+      return { state: { data: await cargarPantalla(), vista: null }, toast: { text: "Caché y catálogo vaciados." } };
     } catch (err) {
       return { state: { data: pantallaVacia() }, toast: { text: "Caché y catálogo vaciados." } };
     }
   }
-  if (e.name === "salir") {
-    try { kino.cookies.clear(); } catch (err) { /* algunos aparatos no lo tienen */ }
-    kino.storage.remove(ACCOUNT_KEY);
-    kino.storage.remove(MEDIA_KEY);
-    kino.storage.remove(CATALOG_KEY);
-    return { state: { data: pantallaVacia(), tab: "cuenta" }, toast: { text: "Sesión de X cerrada en este plugin." } };
-  }
-  return null;
-}
-
-// ---------------------------------------------------------------------------
-// Trabajo en segundo plano (capability "schedule", manifest jobs): refresca
-// el Inicio, los guardados y los Me gusta para que la búsqueda local tenga
-// material fresco.
-// Límites del job: 20 s, 10 peticiones y 256 KB escritos por corrida — por
-// eso el catálogo solo se reescribe cuando llegó algo nuevo.
-// ---------------------------------------------------------------------------
-
-export async function job(ctx) {
-  if (!cadenaCookies() || !conSesion()) return;
-  var colas = await Promise.allSettled([
-    paginaInicio(null, { count: 40, timeoutMs: 9000 }),
-    paginaGuardados(null, { count: 40, timeoutMs: 9000 }),
-    paginaMeGusta(null, { count: 40, timeoutMs: 9000 })
-  ]);
-  var fuentes = ["HomeTimeline", "Bookmarks", "Likes"];
-  var total = 0;
-  for (var i = 0; i < colas.length; i++) {
-    if (colas[i].status !== "fulfilled" || !colas[i].value) continue;
-    try {
-      var leida = paginaAItems(colas[i].value, fuentes[i]);
-      total += leida.items.length;
-    } catch (e) {
-      kino.log("job:", e && e.code);
-    }
-  }
-  kino.log("job:", total + " títulos al día");
-}
