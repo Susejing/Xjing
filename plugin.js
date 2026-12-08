@@ -512,7 +512,10 @@ async function paginaDe(nombre, id, cursor, opciones) {
   var r = await pedirX(url, { timeoutMs: op.timeoutMs || 15000 });
 
   // 400/404/422 con un identificador viejo: se busca el nuevo una vez y se repite.
-  if (r.status === 400 || r.status === 404 || r.status === 422) {
+  // El camino pasivo (pantalla abierta, trabajo, búsqueda) NO puede pagar un
+  // escaneo de 24 s: con sinDescubrimiento falla rápido y el botón «Buscar el
+  // identificador ahora» es quien lanza el escaneo con su propio presupuesto.
+  if ((r.status === 400 || r.status === 404 || r.status === 422) && !op.sinDescubrimiento) {
     var nuevos = await descubrirIds();
     var fresco = nombre === "Bookmarks" ? nuevos.Bookmarks
       : nombre === "Likes" || nombre === "LikesTimeline" ? nuevos.Likes
@@ -568,9 +571,16 @@ function paginaMeGusta(cursor, opciones) {
 
 async function paginaConNombres(nombres, id, cursor, opciones) {
   var ultimo = null;
+  var base = opciones || {};
   for (var i = 0; i < nombres.length; i++) {
+    // Camino pasivo: NUNCA escanea bundles (un escaneo de 24 s tumba la pantalla
+    // abierta); reintenta el nombre alternativo y falla rápido.
+    var op = {};
+    for (var k in base) op[k] = base[k];
+    op.sinDescubrimiento = true;
+    if (!op.timeoutMs || op.timeoutMs > 9000) op.timeoutMs = 9000;
     try {
-      return await paginaDe(nombres[i], id, cursor, opciones);
+      return await paginaDe(nombres[i], id, cursor, op);
     } catch (e) {
       ultimo = e;
       if (!(e && /(400|404|422)/.test(String((e && e.message) || e)))) throw e;
@@ -1278,7 +1288,7 @@ export async function search(query) {
           ? texto
           : texto + " filter:native_video";
         var pagBusqueda = await paginaDe("SearchTimeline", idBusqueda, null, {
-          count: 40, timeoutMs: 14000, features: SEARCH_FEATURES,
+          count: 40, timeoutMs: 14000, features: SEARCH_FEATURES, sinDescubrimiento: true,
           extra: { rawQuery: consultaReal, product: "Top", querySource: "typed_query" }
         });
         var leidaBusqueda = paginaAItems(pagBusqueda, "SearchTimeline");
@@ -1690,7 +1700,7 @@ async function eventoReal(ev) {
           : { text: "X no dio el identificador; reintenta más tarde.", role: "warning" }
       };
     } catch (err) {
-      return { state: { diagEvento: String((err && err.message) || err).slice(0, 200) } };
+      return { state: { data: pantallaVacia(), diagEvento: String((err && err.message) || err).slice(0, 200) } };
     }
   }
   if (e.name === "openFoto") {
@@ -1753,7 +1763,7 @@ export async function screenEvent(ev) {
   try {
     return await eventoReal(ev);
   } catch (e) {
-    return { state: { diagEvento: String((e && e.message) || e).slice(0, 200) } };
+    return { state: { data: pantallaVacia(), diagEvento: String((e && e.message) || e).slice(0, 200) } };
   }
 }
 
