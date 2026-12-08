@@ -103,6 +103,7 @@ const MEDIA_KEY = "xjing:media:v1";
 const ACCOUNT_KEY = "xjing:cuenta:v1";
 const LIKES_BREAK_KEY = "xjing:likes:pausa:v1";
 const USER_KEY = "xjing:usuario:v1";
+const PANTALLA_KEY = "xjing:pantalla:v1";
 
 const MEDIA_MAX = 200;
 const MEDIA_MAX_CHARS = 150000;
@@ -797,6 +798,7 @@ function itemDe(tuit, media, indice, tuitId, handle) {
   if (!tipo) return null;
 
   var texto = textoTuit(tuit);
+
   var primera = texto.split("\n")[0].trim();
 
   var titulo = primera || (handle ? (tipo === "video" ? "Video de @" + handle : "Foto de @" + handle) : "Publicación de X");
@@ -1474,6 +1476,33 @@ function aItemsDeCarrusel(items, limite) {
 
 // Carga de datos de la pantalla. REGLA DE GALLERY: la red PRIMERO (tres
 // páginas en paralelo) y el catálogo del storage AL FINAL, jamás delante.
+// La «despensa» de la pantalla (lección Gallery 1.3.0): abrir la pantalla
+// JAMÁS espera la red; pinta al instante lo último guardado y la red queda
+// para el botón Recargar, la pestaña Favoritos y el trabajo de fondo.
+function leerPantalla() {
+  try {
+    var p = JSON.parse(kino.storage.get(PANTALLA_KEY) || "null");
+    if (p && Array.isArray(p.inicio) && Array.isArray(p.guardados)) return p;
+  } catch (e) { /* despensa vacía */ }
+  return null;
+}
+
+function guardarPantalla(data) {
+  try {
+    var chico = {
+      cuenta: data.cuenta || "",
+      inicio: (data.inicio || []).slice(0, 40),
+      guardados: (data.guardados || []).slice(0, 40),
+      gustan: (data.gustan || []).slice(0, 40),
+      fotos: (data.fotos || []).slice(0, 120),
+      likesSinId: data.likesSinId === true,
+      gustanCargado: data.gustanCargado === true,
+      at: Date.now()
+    };
+    kino.storage.set(PANTALLA_KEY, JSON.stringify(chico));
+  } catch (e) { /* la pantalla vive sin recuerdo */ }
+}
+
 async function cargarPantalla(conGustan, previa) {
   var data = {
     cuenta: cuentaGuardada() || handleDelCatalogo(),
@@ -1514,6 +1543,7 @@ async function cargarPantalla(conGustan, previa) {
   data.gustanCargado = conGustan === true;
   data.likesSinId = !idsConsulta().Likes || likesEnPausa();
   data.fotos = fotosDelCatalogo(120);
+  guardarPantalla(data);
   return data;
 }
 
@@ -1569,6 +1599,7 @@ function pantallaFoto(s, d) {
 
 function pestañaFotos(d) {
   var kids = [
+
     { type: "Text", text: "Fotos de X", style: "h4" },
     { type: "Text", text: "Las fotos de tus Elementos guardados y de lo que te gusta. Toca una para verla grande, con zoom, pasar a la siguiente y guardarla.", style: "caption" }
   ];
@@ -1669,6 +1700,7 @@ function pestañaInicio(d) {
       icon: d.cuenta ? "info" : "person"
     });
   }
+  if (d.delRecuerdo) kids.push({ type: "Text", text: "Mostrando lo último guardado en el teléfono; toca Recargar para actualizar.", style: "caption" });
   // Diagnóstico veraz: si una fuente falló, se ve aquí (lección Gallery 1.0.9).
   for (var dg = 0; dg < (d.diag || []).length; dg++) {
     kids.push({ type: "Text", text: String(d.diag[dg]).slice(0, 200), style: "caption" });
@@ -1727,15 +1759,26 @@ async function eventoReal(ev) {
     var v = e.value === "fotos" ? "fotos" : e.value === "favoritos" ? "favoritos" : e.value === "cuenta" ? "cuenta" : "inicio";
     var state = { tab: v, vista: null };
     if (!(e.state && e.state.data)) {
-      try { state.data = await cargarPantalla(v === "favoritos"); } catch (err) { state.data = pantallaVacia(); }
+      var recuerdoTab = leerPantalla();
+      if (recuerdoTab) state.data = recuerdoTab;
+      else {
+        try { state.data = await cargarPantalla(v === "favoritos"); } catch (err) { state.data = pantallaVacia(); }
+      }
     } else if (v === "favoritos" && e.state.data.gustanCargado !== true) {
       try { state.data = await cargarPantalla(true, e.state.data); } catch (err) { state.data = e.state.data; }
     }
     return { state: state };
   }
   if (e.name === "open" || e.name === "recargar") {
+    if (e.name === "open") {
+      var recuerdo = leerPantalla();
+      if (recuerdo) {
+        recuerdo.delRecuerdo = true;
+        return { state: { data: recuerdo, vista: null } };
+      }
+    }
     try {
-      return { state: { data: await cargarPantalla(e.name === "recargar"), vista: null } };
+      return { state: { data: await cargarPantalla(), vista: null } };
     } catch (err) {
       return {
         state: { data: pantallaVacia() },
@@ -1747,7 +1790,7 @@ async function eventoReal(ev) {
     try { await descubrirIds(); } catch (err) { /* el resultado manda */ }
     try { kino.storage.remove(LIKES_BREAK_KEY); } catch (err2) { /* igual sirve */ }
     try {
-      var data = await cargarPantalla(true);
+      var data = await cargarPantalla(true, e.state && e.state.data);
       return {
         state: { data: data, tab: "favoritos", vista: null },
         toast: data.gustan.length
@@ -1755,7 +1798,7 @@ async function eventoReal(ev) {
           : { text: "X no dio el identificador; reintenta más tarde.", role: "warning" }
       };
     } catch (err) {
-      return { state: { data: pantallaVacia(), diagEvento: String((err && err.message) || err).slice(0, 200) } };
+      return { state: { data: (e.state && e.state.data) || pantallaVacia(), diagEvento: String((err && err.message) || err).slice(0, 200) } };
     }
   }
   if (e.name === "openFoto") {
@@ -1776,17 +1819,15 @@ async function eventoReal(ev) {
   if (e.name === "limpiar") {
     kino.storage.remove(MEDIA_KEY);
     kino.storage.remove(CATALOG_KEY);
-    try {
-      return { state: { data: await cargarPantalla(), vista: null }, toast: { text: "Caché y catálogo vaciados." } };
-    } catch (err) {
-      return { state: { data: pantallaVacia() }, toast: { text: "Caché y catálogo vaciados." } };
-    }
+    kino.storage.remove(PANTALLA_KEY);
+    return { state: { data: pantallaVacia(), vista: null }, toast: { text: "Caché y catálogo vaciados." } };
   }
   if (e.name === "salir") {
     try { kino.cookies.clear(); } catch (err) { /* algunos aparatos no lo tienen */ }
     kino.storage.remove(ACCOUNT_KEY);
     kino.storage.remove(MEDIA_KEY);
     kino.storage.remove(CATALOG_KEY);
+    kino.storage.remove(PANTALLA_KEY);
     return { state: { data: pantallaVacia(), tab: "cuenta", vista: null }, toast: { text: "Sesión de X cerrada en este plugin." } };
   }
   return null;
