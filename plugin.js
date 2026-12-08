@@ -267,6 +267,8 @@ async function pedirX(url, opciones) {
   try {
     var init = { headers: h, timeoutMs: op.timeoutMs || 15000, cookies: false, redirect: "follow" };
     if (op.maxBytes) init.maxBytes = op.maxBytes;
+    if (op.method) init.method = op.method;
+    if (op.body) init.body = op.body;
     r = await kino.fetch(url, init);
   } catch (e) {
     var code = e && e.code ? e.code : "network";
@@ -518,7 +520,23 @@ async function paginaDe(nombre, id, cursor, opciones) {
   if (cursor) variables.cursor = cursor;
   if (op.extra) { for (var kExtra in op.extra) variables[kExtra] = op.extra[kExtra]; }
   var url = consultaLinea(nombre, variables, id, op.features);
-  var r = await pedirX(url, { timeoutMs: op.timeoutMs || 15000 });
+  var r;
+  if (op.porPosto) {
+    // La web de X empezó a servir varias consultas (SearchTimeline) SOLO por
+    // POST: por GET responde 404 con cuerpo vacío y parece id viejo. Mismo
+    // id, variables y features, pero en el cuerpo; si el POST no entra,
+    // reintenta por GET (el camino de toda la vida).
+    r = await pedirX(X + "/i/api/graphql/" + id + "/" + nombre, {
+      method: "POST",
+      body: { json: { variables: variables, features: op.features || FEATURES, fieldToggles: FIELD_TOGGLES } },
+      timeoutMs: op.timeoutMs || 15000
+    });
+    if (r.status === 400 || r.status === 404 || r.status === 405) {
+      r = await pedirX(url, { timeoutMs: op.timeoutMs || 15000 });
+    }
+  } else {
+    r = await pedirX(url, { timeoutMs: op.timeoutMs || 15000 });
+  }
 
   // 400/404/422: X rechazó el identificador o la consulta. NADA de escaneos
   // automáticos aquí (un escaneo de 24 s tumba la pantalla abierta): falla
@@ -601,7 +619,9 @@ async function paginaMeGusta(cursor, opciones) {
   // La tabla actual de X llama a esta operación «Likes»; «LikesTimeline» es el
   // nombre del paquete de su web. Se prueban los dos con el mismo id.
   try {
-    return await paginaConNombres(["Likes", "LikesTimeline"], id, cursor, userId, opciones);
+    var opLikes = opciones || {};
+    opLikes.porPosto = true;
+    return await paginaConNombres(["Likes"], id, cursor, userId, opLikes);
   } catch (e) {
     // Pausa SOLO cuando X rechazó la consulta (400/404/422), no con red lenta.
     if (e && /(400|404|422)/.test(String((e && e.message) || e))) pausarLikes();
@@ -778,6 +798,7 @@ function anioDe(tuit) {
   var creado = tuit && tuit.legacy && typeof tuit.legacy.created_at === "string" ? tuit.legacy.created_at : "";
   if (!creado) return 0;
   var t = Date.parse(creado);
+
   if (isNaN(t)) return 0;
   return new Date(t).getFullYear();
 }
@@ -1332,7 +1353,7 @@ export async function search(query) {
           ? texto
           : texto + " filter:native_video";
         var pagBusqueda = await paginaDe("SearchTimeline", idBusqueda, null, {
-          count: 40, timeoutMs: 14000, features: SEARCH_FEATURES, sinDescubrimiento: true,
+          count: 40, timeoutMs: 14000, features: SEARCH_FEATURES, sinDescubrimiento: true, porPosto: true,
           extra: { rawQuery: consultaReal, product: "Top", querySource: "typed_query" }
         });
         var leidaBusqueda = paginaAItems(pagBusqueda, "SearchTimeline");
@@ -1578,6 +1599,7 @@ function pantallaFoto(s, d) {
       zoom: true,
       children: [{
         type: "Column",
+
         gap: 10,
         padding: 12,
         onSwipeLeft: { event: "fotoNext" },
@@ -1624,6 +1646,7 @@ function pestañaFotos(d) {
       icon: "bookmark"
     });
   }
+  kids.push({ type: "TextButton", key: "masFotosCta", labelText: "Traer más fotos", icon: "refresh", onPressed: { event: "masFotos", timeoutMs: 30000 } });
   return kids;
 }
 
@@ -1819,6 +1842,31 @@ async function eventoReal(ev) {
     return { state: { vista: nuevo } };
   }
   if (e.name === "shareImg") return { share: { key: "shareImg" } };
+  if (e.name === "masFotos") {
+    try {
+      var antesF = fotosDelCatalogo(2000).length;
+      var cursorF = null;
+      for (var vf = 0; vf < 3; vf++) {
+        var pagF = await paginaInicio(cursorF, { count: 40, timeoutMs: 9000 });
+        if (!pagF) break;
+        var leidaF = paginaAItems(pagF, "HomeTimeline");
+        cursorF = leidaF.next || null;
+        if (fotosDelCatalogo(2000).length - antesF >= 10 || !cursorF) break;
+      }
+      var dataF = (e.state && e.state.data) || pantallaVacia();
+      dataF.fotos = fotosDelCatalogo(120);
+      var ganadas = fotosDelCatalogo(2000).length - antesF;
+      return {
+        state: { data: dataF, tab: "fotos", vista: null },
+        toast: { text: ganadas > 0 ? ganadas + " fotos nuevas." : "X no trajo fotos nuevas ahora." }
+      };
+    } catch (errF) {
+      return {
+        state: { data: (e.state && e.state.data) || pantallaVacia(), tab: "fotos", vista: null },
+        toast: { text: "No se pudo traer más fotos ahora.", role: "error" }
+      };
+    }
+  }
   if (e.name === "limpiar") {
     kino.storage.remove(MEDIA_KEY);
     kino.storage.remove(CATALOG_KEY);
