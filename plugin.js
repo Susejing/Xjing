@@ -1616,3 +1616,71 @@ async function eventoReal(ev) {
       return { state: { data: pantallaVacia() }, toast: { text: "Caché y catálogo vaciados." } };
     }
   }
+  if (e.name === "salir") {
+    try { kino.cookies.clear(); } catch (err) { /* algunos aparatos no lo tienen */ }
+    kino.storage.remove(ACCOUNT_KEY);
+    kino.storage.remove(MEDIA_KEY);
+    kino.storage.remove(CATALOG_KEY);
+    return { state: { data: pantallaVacia(), tab: "cuenta", vista: null }, toast: { text: "Sesión de X cerrada en este plugin." } };
+  }
+  return null;
+}
+
+// Wrappers de diagnóstico (el «instrumento» de Gallery 1.2.0): si algo
+// revienta, el teléfono muestra el error real en vez de la página genérica.
+export function screen(ctx) {
+  try {
+    return pantallaReal(ctx);
+  } catch (e) {
+    return {
+      type: "Scaffold",
+      body: {
+        type: "SingleChildScrollView",
+        children: [{
+          type: "Column", gap: 8, padding: 16, children: [
+            { type: "Text", text: "Xjing no pudo pintar la pantalla", style: "h5" },
+            { type: "Text", text: String((e && e.message) || e).slice(0, 400), style: "caption" },
+            { type: "Text", text: String((e && e.stack) || "").slice(0, 700), style: "caption" }
+          ]
+        }]
+      }
+    };
+  }
+}
+
+export async function screenEvent(ev) {
+  try {
+    return await eventoReal(ev);
+  } catch (e) {
+    return { state: { diagEvento: String((e && e.message) || e).slice(0, 200) } };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Trabajo en segundo plano (capability "schedule", manifest jobs): refresca
+// el Inicio, los guardados y los Me gusta para que la búsqueda local tenga
+// material fresco.
+// Límites del job: 20 s, 10 peticiones y 256 KB escritos por corrida — por
+// eso el catálogo solo se reescribe cuando llegó algo nuevo.
+// ---------------------------------------------------------------------------
+
+export async function job(ctx) {
+  if (!cadenaCookies() || !conSesion()) return;
+  var colas = await Promise.allSettled([
+    paginaInicio(null, { count: 40, timeoutMs: 9000 }),
+    paginaGuardados(null, { count: 40, timeoutMs: 9000 }),
+    paginaMeGusta(null, { count: 40, timeoutMs: 9000 })
+  ]);
+  var fuentes = ["HomeTimeline", "Bookmarks", "Likes"];
+  var total = 0;
+  for (var i = 0; i < colas.length; i++) {
+    if (colas[i].status !== "fulfilled" || !colas[i].value) continue;
+    try {
+      var leida = paginaAItems(colas[i].value, fuentes[i]);
+      total += leida.items.length;
+    } catch (e) {
+      kino.log("job:", e && e.code);
+    }
+  }
+  kino.log("job:", total + " títulos al día");
+}
