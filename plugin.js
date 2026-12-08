@@ -1,6 +1,23 @@
 // ============================================================================
 // XJING — X (Twitter) dentro de Kino · por Susejing
-// v0.1.2 «SOLO VÍDEO EN LAS FILAS»
+// v0.2.0 «COMO UNA APP»
+//
+// Cambios 0.2.0:
+//   · PANTALLA PROPIA (capability "screen", como Bilibili y AniJing): una
+//     app de tres pestañas dentro de Kino —
+//       ▸ Inicio: carruseles de Inicio, Guardados y Me gusta.
+//       ▸ Fotos: la cuadrícula «Fotos de X» (estilo X, columnas de cuadros)
+//         con las fotos que el catálogo venía reservando desde la 0.1.2.
+//       ▸ Cuenta: quién entró, recargar, vaciar caché y cerrar sesión.
+//   · ME GUSTA (LikesTimeline): tercera fuente de vídeos, con su fila en el
+//     Inicio de Kino y su carrusel en la pantalla. Usa el id «Likes» que
+//     descubrirIds() ya traía (bundle.ProfileLikes) o el escape manual
+//     «likes:código» del campo Identificador de la API.
+//   · DESCARGAS (capability "download", declarativa): Kino ofrece guardar el
+//     vídeo al aparato desde el reproductor (los mp4 de video.twimg.com se
+//     dejan; un HLS no).
+//   · La interfaz de las filas se completa: año, calidad y autor ya viajaban
+//     en cada título; ahora también la pantalla aprovecha los mismos datos.
 //
 // Cambios 0.1.2:
 //   · Las filas (Inicio y Guardados) ya solo llevan VÍDEOS: el reproductor de
@@ -427,7 +444,9 @@ async function paginaDe(nombre, id, cursor, opciones) {
   // 400/404/422 con un identificador viejo: se busca el nuevo una vez y se repite.
   if (r.status === 400 || r.status === 404 || r.status === 422) {
     var nuevos = await descubrirIds();
-    var fresco = nombre === "Bookmarks" ? nuevos.Bookmarks : nuevos.HomeTimeline;
+    var fresco = nombre === "Bookmarks" ? nuevos.Bookmarks
+      : nombre === "Likes" ? nuevos.Likes
+      : nuevos.HomeTimeline;
     if (fresco && fresco !== id) {
       url = consultaLinea(nombre, variables, fresco);
       r = await pedirX(url, { timeoutMs: op.timeoutMs || 15000 });
@@ -442,7 +461,7 @@ async function paginaDe(nombre, id, cursor, opciones) {
           "En tu computador abre x.com con F12 ▸ Red, busca la petición «" + nombre + "» y copia " +
           "el identificador de la dirección /i/api/graphql/…/" + nombre +
           "; pégalo en Ajustes ▸ Xjing ▸ Identificador de la API (con el prefijo " +
-          (nombre === "Bookmarks" ? "bookmarks:" : "home:") + ")."
+          (nombre === "Bookmarks" ? "bookmarks:" : nombre === "Likes" ? "likes:" : "home:") + ")."
       });
     }
     falloEstado(r.status, nombre);
@@ -463,6 +482,15 @@ function paginaGuardados(cursor, opciones) {
 
 function paginaInicio(cursor, opciones) {
   return paginaDe("HomeTimeline", idInicio(), cursor, opciones);
+}
+
+// Me gusta (LikesTimeline). Sin identificador NO se descubre en línea aquí
+// (descubrirIds puede tardar 24 s y tumba la llamada que lo espera): la fila
+// se salta en silencio hasta que un intento de X o el escape manual lo traigan.
+function paginaMeGusta(cursor, opciones) {
+  var id = idsConsulta().Likes;
+  if (!id) return null;
+  return paginaDe("Likes", id, cursor, opciones);
 }
 
 // ---------------------------------------------------------------------------
@@ -1027,7 +1055,10 @@ export async function validateSettings(valores) {
     if (e && e.code === "auth_required") {
       return { cookies: "X no aceptó esa sesión: inicia sesión otra vez" };
     }
-    throw e;
+    // verify_credentials (v1.1) está retirándose: si X no contesta bien NO se
+    // rechaza la sesión pegada a mano — settingsStatus ya tiene respaldo con
+    // el catálogo y las filas guían si la sesión de verdad está muerta.
+    return null;
   }
   return null;
 }
@@ -1056,19 +1087,23 @@ export async function home() {
 
   var colas = await Promise.allSettled([
     paginaInicio(null, { count: 20, timeoutMs: 12000 }),
-    paginaGuardados(null, { count: 20, timeoutMs: 12000 })
+    paginaGuardados(null, { count: 20, timeoutMs: 12000 }),
+    paginaMeGusta(null, { count: 20, timeoutMs: 12000 })
   ]);
 
   var pagInicio = colas[0].status === "fulfilled" ? colas[0].value : null;
   var pagGuardados = colas[1].status === "fulfilled" ? colas[1].value : null;
+  var pagGustan = colas[2].status === "fulfilled" ? colas[2].value : null;
+  if (colas[2].status === "rejected") kino.log("likes:", colas[2].reason && colas[2].reason.code);
 
   if (colas[0].status === "rejected" && colas[1].status === "rejected") {
-    // Los dos caudales fallaron: el error manda (con su mensaje claro).
+    // Los dos caudales principales fallaron: el error manda (con su mensaje claro).
     throw colas[0].reason || colas[1].reason;
   }
 
   var inicio = pagInicio ? paginaAItems(pagInicio, "HomeTimeline") : { items: [] };
   var guardados = pagGuardados ? paginaAItems(pagGuardados, "Bookmarks") : { items: [] };
+  var gustan = pagGustan ? paginaAItems(pagGustan, "Likes") : { items: [] };
 
   if (inicio.items.length) {
     filas.push({
@@ -1088,6 +1123,15 @@ export async function home() {
       items: soloVideos(guardados.items)
     });
   }
+  if (gustan.items.length) {
+    filas.push({
+      id: "gustan",
+      title: "Xjing · Me gusta",
+      ref: "lk",
+      genre: "entretenimiento",
+      items: soloVideos(gustan.items)
+    });
+  }
   return filas;
 }
 
@@ -1095,13 +1139,23 @@ export async function browse(ref, cursor) {
   exigirSesion();
   var esInicio = ref === "tl" || ref === "inicio";
   var esGuardados = ref === "bm" || ref === "guardados";
-  if (!esInicio && !esGuardados) {
+  var esGustan = ref === "lk" || ref === "likes" || ref === "gustan";
+  if (!esInicio && !esGuardados && !esGustan) {
     throw kino.error("not_found", "ref " + String(ref).slice(0, 40));
   }
+  var fuente = esInicio ? "HomeTimeline" : esGuardados ? "Bookmarks" : "Likes";
   var pag = esInicio
     ? await paginaInicio(cursor || null, { count: 30, timeoutMs: 14000 })
-    : await paginaGuardados(cursor || null, { count: 30, timeoutMs: 14000 });
-  var leida = paginaAItems(pag, esInicio ? "HomeTimeline" : "Bookmarks");
+    : esGuardados
+      ? await paginaGuardados(cursor || null, { count: 30, timeoutMs: 14000 })
+      : await paginaMeGusta(cursor || null, { count: 30, timeoutMs: 14000 });
+  if (!pag) {
+    throw kino.error("not_found", "likes sin id", {
+      userMessage: "Xjing todavía no conoce el identificador de «Likes» de tu cuenta. " +
+        "Abre el Inicio del plugin y vuelve a entrar, o pega «likes:código» en Ajustes ▸ Xjing ▸ Identificador de la API."
+    });
+  }
+  var leida = paginaAItems(pag, fuente);
   var out = { items: soloVideos(leida.items) };
   if (leida.next) out.next = leida.next;
   return out;
@@ -1191,8 +1245,215 @@ export async function resolve(ref) {
 }
 
 // ---------------------------------------------------------------------------
+// PANTALLA PROPIA (capability "screen", manifest screen): una app de tres
+// pestañas dentro de Kino, al estilo de las pantallas de Bilibili y AniJing.
+//   ▸ Inicio: carruseles de Inicio, Guardados y Me gusta (solo vídeos).
+//   ▸ Fotos: la cuadrícula «Fotos de X» con las fotos del catálogo (que la
+//     0.1.2 venía reservando con foto: true).
+//   ▸ Cuenta: quién entró, recargar, vaciar caché y cerrar sesión.
+// El primer evento es el reservado «open»: sin datos se dibujan Skeletons y
+// la carga llena el estado, como hace Bilibili.
+// ---------------------------------------------------------------------------
+
+function fotosDelCatalogo(limite) {
+  var cat = leerCatalogo().items || [];
+  var out = [];
+  for (var i = 0; i < cat.length && out.length < (limite || 48); i++) {
+    var it = cat[i];
+    if (it && it.foto === true && it.poster) out.push(it);
+  }
+  return out;
+}
+
+function aItemsDeCarrusel(items, limite) {
+  var out = [];
+  for (var i = 0; i < items.length && out.length < (limite || 20); i++) {
+    var it = items[i];
+    if (!it || !it.ref || !it.title) continue;
+    var limpio = { title: it.title, ref: it.ref, kind: "movie" };
+    if (it.poster) limpio.poster = it.poster;
+    if (it.backdrop) limpio.backdrop = it.backdrop;
+    if (it.handle) limpio.subtitle = "@" + it.handle;
+    if (it.quality) limpio.quality = it.quality;
+    if (it.year) limpio.year = it.year;
+    out.push(limpio);
+  }
+  return out;
+}
+
+async function cargarPantalla() {
+  var data = {
+    cuenta: cuentaGuardada() || handleDelCatalogo(),
+    inicio: [], guardados: [], gustan: [], fotos: fotosDelCatalogo(48), diag: []
+  };
+  if (!conSesion()) return data;
+
+  var colas = await Promise.allSettled([
+    paginaInicio(null, { count: 20, timeoutMs: 12000 }),
+    paginaGuardados(null, { count: 20, timeoutMs: 12000 }),
+    paginaMeGusta(null, { count: 20, timeoutMs: 12000 })
+  ]);
+  var fuentes = ["HomeTimeline", "Bookmarks", "Likes"];
+  var claves = ["inicio", "guardados", "gustan"];
+  for (var i = 0; i < colas.length; i++) {
+    if (colas[i].status !== "fulfilled" || !colas[i].value) {
+      if (colas[i].status === "rejected") data.diag.push(claves[i] + ": " + ((colas[i].reason && colas[i].reason.code) || "?"));
+      continue;
+    }
+    try {
+      data[claves[i]] = soloVideos(paginaAItems(colas[i].value, fuentes[i]).items).slice(0, 20);
+    } catch (e) {
+      data.diag.push(claves[i] + ": " + (e && e.code || "?"));
+    }
+  }
+  return data;
+}
+
+function pantallaVacia() {
+  return {
+    cuenta: cuentaGuardada() || handleDelCatalogo(),
+    inicio: [], guardados: [], gustan: [], fotos: fotosDelCatalogo(48), diag: []
+  };
+}
+
+export function screen(ctx) {
+  var s = (ctx && ctx.state) || {};
+  var d = s.data;
+  var tab = s.tab === "fotos" ? "fotos" : s.tab === "cuenta" ? "cuenta" : "inicio";
+  var cuerpo = [];
+
+  if (!d) {
+    for (var sk = 0; sk < 3; sk++) cuerpo.push({ type: "Skeleton", shape: "block", lines: 2 });
+  } else if (tab === "fotos") {
+    cuerpo.push({ type: "Text", text: "Fotos de X", style: "h4" });
+    cuerpo.push({
+      type: "Text",
+      text: "Las fotos de tus Elementos guardados y de lo que te gusta. Toca un vídeo en las filas para reproducirlo; las fotos se miran aquí.",
+      style: "caption"
+    });
+    if (d.fotos.length) {
+      var cuadros = [];
+      for (var f = 0; f < d.fotos.length; f++) {
+        cuadros.push({
+          type: "Card",
+          flush: true,
+          children: [{ type: "Image", url: d.fotos[f].poster, aspect: "1:1", fit: "cover" }]
+        });
+      }
+      cuerpo.push({ type: "GridView", columns: 3, children: cuadros });
+    } else {
+      cuerpo.push({
+        type: "emptyState",
+        title: "Todavía no hay fotos",
+        text: "Abre el Inicio del plugin: cada publicación con foto que Xjing vea entra a esta cuadrícula.",
+        icon: "bookmark"
+      });
+    }
+  } else if (tab === "cuenta") {
+    if (d.cuenta) {
+      cuerpo.push({ type: "Text", text: "Conectado como @" + d.cuenta, style: "h4" });
+      cuerpo.push({
+        type: "Text",
+        text: "Los vídeos se ven en las filas del Inicio de Kino o aquí mismo; desde el reproductor puedes DESCARGAR el vídeo al aparato. Las fotos viven en la pestaña Fotos.",
+        style: "caption"
+      });
+    } else {
+      cuerpo.push({
+        type: "emptyState",
+        title: "Sin sesión",
+        text: "Vincula tu cuenta en Ajustes ▸ Xjing ▸ Iniciar sesión en X para ver tu Inicio, tus Elementos guardados y tus Me gusta.",
+        icon: "person"
+      });
+    }
+    for (var dg = 0; dg < (d.diag || []).length; dg++) {
+      cuerpo.push({ type: "Text", text: String(d.diag[dg]).slice(0, 200), style: "caption" });
+    }
+    cuerpo.push({ type: "Divider" });
+    cuerpo.push({ type: "TextButton", labelText: "Recargar", icon: "refresh", onPressed: "recargar" });
+    cuerpo.push({ type: "TextButton", labelText: "Vaciar caché y catálogo", icon: "delete", onPressed: "limpiar" });
+    if (d.cuenta || conSesion()) {
+      cuerpo.push({ type: "TextButton", labelText: "Cerrar sesión de X", icon: "lock", onPressed: "salir" });
+    }
+  } else {
+    var rieles = 0;
+    if (d.inicio.length) { cuerpo.push({ type: "titleRail", title: "Inicio de X", items: aItemsDeCarrusel(d.inicio), key: "rail-i" }); rieles++; }
+    if (d.guardados.length) { cuerpo.push({ type: "titleRail", title: "Elementos guardados", items: aItemsDeCarrusel(d.guardados), key: "rail-g" }); rieles++; }
+    if (d.gustan.length) { cuerpo.push({ type: "titleRail", title: "Me gusta", items: aItemsDeCarrusel(d.gustan), key: "rail-m" }); rieles++; }
+    if (!rieles) {
+      cuerpo.push({
+        type: "emptyState",
+        title: d.cuenta ? "Nada por aquí todavía" : "Sin sesión",
+        text: d.cuenta
+          ? "Cuando tu Inicio, tus Elementos guardados o tus Me gusta traigan vídeos, aparecen aquí."
+          : "Vincula tu cuenta en Ajustes ▸ Xjing ▸ Iniciar sesión en X.",
+        icon: d.cuenta ? "info" : "person"
+      });
+    }
+    cuerpo.push({ type: "TextButton", labelText: "Recargar", icon: "refresh", onPressed: "recargar" });
+  }
+
+  return {
+    type: "Scaffold",
+    body: {
+      type: "SingleChildScrollView",
+      children: [{ type: "Column", gap: 12, padding: { bottom: 16 }, children: cuerpo }]
+    },
+    bottomNavigationBar: {
+      type: "NavigationBar",
+      items: [
+        { key: "inicio", icon: "home", label: "Inicio" },
+        { key: "fotos", icon: "bookmark", label: "Fotos" },
+        { key: "cuenta", icon: "person", label: "Cuenta" }
+      ],
+      value: tab,
+      onChanged: "tab"
+    }
+  };
+}
+
+export async function screenEvent(ev) {
+  var e = ev || {};
+  if (e.name === "tab") {
+    var v = e.value === "fotos" ? "fotos" : e.value === "cuenta" ? "cuenta" : "inicio";
+    var state = { tab: v };
+    if (v !== "cuenta" && !(e.state && e.state.data)) {
+      try { state.data = await cargarPantalla(); } catch (err) { state.data = pantallaVacia(); }
+    }
+    return { state: state };
+  }
+  if (e.name === "open" || e.name === "recargar") {
+    try {
+      return { state: { data: await cargarPantalla() } };
+    } catch (err) {
+      return {
+        state: { data: pantallaVacia() },
+        toast: { text: "No se pudo cargar X. Revisa la conexión y vuelve a intentar.", role: "error" }
+      };
+    }
+  }
+  if (e.name === "limpiar") {
+    kino.storage.remove(MEDIA_KEY);
+    kino.storage.remove(CATALOG_KEY);
+    try {
+      return { state: { data: await cargarPantalla() }, toast: { text: "Caché y catálogo vaciados." } };
+    } catch (err) {
+      return { state: { data: pantallaVacia() }, toast: { text: "Caché y catálogo vaciados." } };
+    }
+  }
+  if (e.name === "salir") {
+    try { kino.cookies.clear(); } catch (err) { /* algunos aparatos no lo tienen */ }
+    kino.storage.remove(ACCOUNT_KEY);
+    kino.storage.remove(MEDIA_KEY);
+    kino.storage.remove(CATALOG_KEY);
+    return { state: { data: pantallaVacia(), tab: "cuenta" }, toast: { text: "Sesión de X cerrada en este plugin." } };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Trabajo en segundo plano (capability "schedule", manifest jobs): refresca
-// el Inicio y los guardados para que la búsqueda local tenga material fresco.
+// el Inicio, los guardados y los Me gusta para que la búsqueda local tenga
+// material fresco.
 // Límites del job: 20 s, 10 peticiones y 256 KB escritos por corrida — por
 // eso el catálogo solo se reescribe cuando llegó algo nuevo.
 // ---------------------------------------------------------------------------
@@ -1201,13 +1462,15 @@ export async function job(ctx) {
   if (!cadenaCookies() || !conSesion()) return;
   var colas = await Promise.allSettled([
     paginaInicio(null, { count: 40, timeoutMs: 9000 }),
-    paginaGuardados(null, { count: 40, timeoutMs: 9000 })
+    paginaGuardados(null, { count: 40, timeoutMs: 9000 }),
+    paginaMeGusta(null, { count: 40, timeoutMs: 9000 })
   ]);
+  var fuentes = ["HomeTimeline", "Bookmarks", "Likes"];
   var total = 0;
   for (var i = 0; i < colas.length; i++) {
-    if (colas[i].status !== "fulfilled") continue;
+    if (colas[i].status !== "fulfilled" || !colas[i].value) continue;
     try {
-      var leida = paginaAItems(colas[i].value, i === 0 ? "HomeTimeline" : "Bookmarks");
+      var leida = paginaAItems(colas[i].value, fuentes[i]);
       total += leida.items.length;
     } catch (e) {
       kino.log("job:", e && e.code);

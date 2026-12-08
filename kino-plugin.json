@@ -1,11 +1,11 @@
 {
   "id": "xjing",
   "name": "Xjing",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "apiVersion": 14,
   "entry": "plugin.js",
   "icon": "icon.png",
-  "description": "X (Twitter) dentro de Kino. Inicia sesión con tu cuenta y mira los vídeos de tus Elementos guardados y de tu Inicio, siempre con URL fresca de X. Las fotos de tus publicaciones guardadas llegarán con la pantalla «Fotos de X».",
+  "description": "X (Twitter) dentro de Kino. Inicia sesión y mira los vídeos de tu Inicio, tus Elementos guardados y tus Me gusta con URL fresca, guarda los vídeos al aparato y mira las fotos en la pantalla «Fotos de X», con pantalla propia de tres pestañas.",
   "color": "#1D9BF0",
   "author": "Susejing",
   "creator": "susejlegend",
@@ -18,11 +18,18 @@
     "highlight": "#F2F6FA"
   },
   "hosts": ["x.com", "twitter.com", "api.x.com", "api.twitter.com", "abs.twimg.com", "pbs.twimg.com", "video.twimg.com", "cdn.syndication.twimg.com"],
-  "capabilities": ["home", "browse", "search", "resolve", "schedule", "storageLarge"],
+  "capabilities": ["home", "browse", "search", "resolve", "schedule", "storageLarge", "screen", "download"],
+  "screen": {
+    "label": "Xjing",
+    "labelEn": "Xjing",
+    "icon": "movie",
+    "menuOpens": "screen",
+    "opensFrom": ["menu", "settings"]
+  },
   "jobs": [
     {
       "id": "refrescar",
-      "label": { "es": "Refrescar el Inicio y los guardados", "en": "Refresh Home and bookmarks" },
+      "label": { "es": "Refrescar el Inicio, los guardados y los Me gusta", "en": "Refresh Home, bookmarks and likes" },
       "everyMin": 60,
       "everyOptions": [15, 30, 60, 120, 360, 720],
       "enabledBy": "segundoplano"
