@@ -1,6 +1,16 @@
 // ============================================================================
 // XJING — X (Twitter) dentro de Kino · por Susejing
-// v0.1.1 «EL ARREGLO DEL INICIO»
+// v0.1.2 «SOLO VÍDEO EN LAS FILAS»
+//
+// Cambios 0.1.2:
+//   · Las filas (Inicio y Guardados) ya solo llevan VÍDEOS: el reproductor de
+//     Kino no muestra fotos (solo vídeo/audio) y abrir una foto se quedaba en
+//     «Cargando video…» para siempre. Las fotos SIGUEN entrando al catálogo
+//     con la bandera foto: true, reservadas para la pantalla «Fotos de X»
+//     (con grid de imágenes, como hace MangaTrack) que llega en la 0.2.0.
+//   · resolve() gana la escalera completa: 1) sindicación pública de X,
+//     2) relectura de una página de Guardados y una del Inicio CON tu sesión
+//     (el servicio público a veces no contesta por tuit), 3) caché.
 //
 // Cambios 0.1.1:
 //   · home() devuelve el ARREGLO de filas directo (como la plantilla archive
@@ -16,10 +26,9 @@
 //   · Inicio de sesión de dos vías: ventana de X dentro de Kino
 //     (enhancements["20"].visualBrowser) o cookies auth_token + ct0 pegadas
 //     a mano (para TV sin WebView o el app de escritorio).
-//   · Tus Elementos guardados (Bookmarks) y tu Inicio (HomeTimeline),
-//     con vídeos Y fotos: cada foto es un título que se abre y cada vídeo
-//     se reproduce con una URL SIEMPRE fresca (X renueva sus enlaces en
-//     cada carga: una URL guardada caduca en minutos).
+//   · Tus Elementos guardados (Bookmarks) y tu Inicio (HomeTimeline): cada
+//     vídeo se reproduce con una URL SIEMPRE fresca (X renueva sus enlaces
+//     en cada carga: una URL guardada caduca en minutos).
 //   · Búsqueda local sobre lo ya cargado (la búsqueda real de X llega en
 //     una versión próxima: hoy X rechaza su GraphQL de búsqueda a clientes
 //     que no son su propia web).
@@ -609,13 +618,18 @@ function anioDe(tuit) {
 }
 
 // ---------------------------------------------------------------------------
-// Un tuit + un medio → título de Kino (vídeo o foto; JAMÁS adult: Xjing es
-// un plugin general: lo que la persona guarda entra a su biblioteca normal).
+// Un tuit + un medio → título de Kino.
+// VÍDEOS (y gifs, que son mp4): títulos reproducibles de las filas.
+// FOTOS: van al catálogo con foto: true, RESERVADAS para la pantalla
+// «Fotos de X» de la 0.2.0 — el reproductor de Kino no muestra imágenes y
+// abrir una foto aquí se quedaría en «Cargando video…» para siempre.
+// JAMÁS adult: Xjing es un plugin general.
 // ---------------------------------------------------------------------------
 
 function itemDe(tuit, media, indice, tuitId, handle) {
   var reg = registroVideo(media);
-  var tipo = reg ? "video" : registroFoto(media) ? "foto" : "";
+  var foto = registroFoto(media);
+  var tipo = reg ? "video" : foto ? "foto" : "";
   if (!tipo) return null;
 
   var texto = textoTuit(tuit);
@@ -637,6 +651,7 @@ function itemDe(tuit, media, indice, tuitId, handle) {
     kind: "movie",
     badges: ["X"]
   };
+  if (tipo === "foto") item.foto = true;
   if (poster) {
     item.poster = poster + "?name=small";
     item.backdrop = poster + "?name=medium";
@@ -717,15 +732,26 @@ function paginaAItems(json, fuente) {
     }
   }
 
-  // El catálogo guarda lo ya visto (con sus extras) para la búsqueda local.
+  // El catálogo guarda lo ya visto (vídeos Y fotos con foto: true) para la
+  // búsqueda local y la pantalla «Fotos de X» que viene.
   if (items.length) sumarCatalogo(items);
   return { items: items, next: siguiente };
+}
+
+// Los títulos que van a las filas y a la búsqueda: SOLO vídeos (las fotos
+// esperan a la pantalla «Fotos de X» de la 0.2.0).
+function soloVideos(items) {
+  var out = [];
+  for (var i = 0; i < items.length; i++) {
+    if (items[i] && items[i].foto !== true) out.push(items[i]);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
 // Catálogo de lo cargado (kino.storage, capability "storageLarge").
 // Sin URLs de vídeo (esas caducan): el catálogo alimenta la búsqueda local
-// y la pantalla de búsqueda de versiones futuras.
+// y la pantalla «Fotos de X» (ítems con foto: true) de la 0.2.0.
 // ---------------------------------------------------------------------------
 
 function leerCatalogo() {
@@ -823,9 +849,19 @@ function tokenSindicacion(id) {
   return valor.toString(36).replace(/(0+|\.)/g, "");
 }
 
-// Busca el medio de un tuit que no está en caché: primero el servicio público
-// de X para un tuit suelto; los tuits privados solo salen de la caché.
-async function buscarMedioFresco(tuitId, indice) {
+function medioDeRespuestaSindicacion(cuerpo, indice) {
+  var lista = cuerpo && cuerpo.mediaDetails && typeof cuerpo.mediaDetails.length === "number" ? cuerpo.mediaDetails : [];
+  var media = lista[indice];
+  if (!media) {
+    for (var i = 0; i < lista.length; i++) {
+      if (registroVideo(lista[i]) || registroFoto(lista[i])) { media = lista[i]; break; }
+    }
+  }
+  return registroVideo(media) || registroFoto(media) || null;
+}
+
+// Vía 1: el servicio público de X para un tuit suelto.
+async function sindicacionDe(tuitId, indice) {
   try {
     var token = tokenSindicacion(tuitId);
     var r = await kino.fetch(
@@ -834,14 +870,7 @@ async function buscarMedioFresco(tuitId, indice) {
     );
     if (r.ok) {
       var cuerpo = r.json();
-      var lista = cuerpo && cuerpo.mediaDetails && typeof cuerpo.mediaDetails.length === "number" ? cuerpo.mediaDetails : [];
-      var media = lista[indice];
-      if (!media) {
-        for (var i = 0; i < lista.length; i++) {
-          if (registroVideo(lista[i]) || registroFoto(lista[i])) { media = lista[i]; break; }
-        }
-      }
-      var reg = registroVideo(media) || registroFoto(media);
+      var reg = medioDeRespuestaSindicacion(cuerpo, indice);
       if (reg) {
         apuntarMedio(tuitId + ":" + indice, reg);
         return reg;
@@ -851,6 +880,52 @@ async function buscarMedioFresco(tuitId, indice) {
     kino.log("sindicacion:", e && e.code);
   }
   return null;
+}
+
+// Vía 2: re-leer una página de Guardados y una del Inicio CON tu sesión y
+// buscar el tuit ahí (el servicio público a veces no contesta por tuit).
+async function medioEnPaginas(tuitId, indice) {
+  var fuentes = [paginaGuardados, paginaInicio];
+  for (var f = 0; f < fuentes.length; f++) {
+    try {
+      var json = await fuentes[f](null, { count: 40, timeoutMs: 10000 });
+      var linea = lineaDe(json);
+      if (!linea) continue;
+      var entradas = entradasDe(linea);
+      for (var i = 0; i < entradas.length; i++) {
+        var resultados = tuitsEnEntrada(entradas[i]);
+        for (var j = 0; j < resultados.length; j++) {
+          var envuelto = destaparTuit(resultados[j]);
+          if (!envuelto || envuelto.rest_id !== tuitId) continue;
+          var tuit = destaparRetweet(envuelto);
+          var medios = mediosDe(tuit);
+          var media = medios[indice];
+          var reg = registroVideo(media) || registroFoto(media);
+          if (!reg) {
+            for (var k = 0; k < medios.length; k++) {
+              reg = registroVideo(medios[k]) || registroFoto(medios[k]);
+              if (reg) break;
+            }
+          }
+          if (reg) {
+            apuntarMedio(tuitId + ":" + indice, reg);
+            return reg;
+          }
+        }
+      }
+    } catch (e) {
+      kino.log("paginas:", e && e.code);
+    }
+  }
+  return null;
+}
+
+// Busca el medio de un tuit que no está en caché: sindicación pública, luego
+// las páginas con tu sesión; los tuits retirados de X solo salen de la caché.
+async function buscarMedioFresco(tuitId, indice) {
+  var reg = await sindicacionDe(tuitId, indice);
+  if (reg) return reg;
+  return await medioEnPaginas(tuitId, indice);
 }
 
 // ---------------------------------------------------------------------------
@@ -1001,7 +1076,7 @@ export async function home() {
       title: "Xjing · Inicio",
       ref: "tl",
       genre: "entretenimiento",
-      items: inicio.items
+      items: soloVideos(inicio.items)
     });
   }
   if (guardados.items.length) {
@@ -1010,7 +1085,7 @@ export async function home() {
       title: handle ? "Xjing · Guardados de @" + handle : "Xjing · Tus Elementos guardados",
       ref: "bm",
       genre: "entretenimiento",
-      items: guardados.items
+      items: soloVideos(guardados.items)
     });
   }
   return filas;
@@ -1027,7 +1102,7 @@ export async function browse(ref, cursor) {
     ? await paginaInicio(cursor || null, { count: 30, timeoutMs: 14000 })
     : await paginaGuardados(cursor || null, { count: 30, timeoutMs: 14000 });
   var leida = paginaAItems(pag, esInicio ? "HomeTimeline" : "Bookmarks");
-  var out = { items: leida.items };
+  var out = { items: soloVideos(leida.items) };
   if (leida.next) out.next = leida.next;
   return out;
 }
@@ -1044,6 +1119,7 @@ export async function search(query) {
   var out = [];
   for (var i = 0; i < cat.items.length && out.length < 60; i++) {
     var it = cat.items[i];
+    if (it.foto === true) continue; // las fotos esperan a «Fotos de X»
     var paja = ((it.title || "") + " " + (it.overview || "") + " @" + (it.handle || "")).toLowerCase();
     var si = true;
     for (var j = 0; j < palabras.length; j++) {
@@ -1055,8 +1131,9 @@ export async function search(query) {
 }
 
 // ---------------------------------------------------------------------------
-// Reproducir: la URL SIEMPRE fresca (X renueva sus enlaces); la caché es el
-// último recurso. Vídeo: mejor copia o ahorro de datos según el ajuste.
+// Reproducir: la URL SIEMPRE fresca (X renueva sus enlaces); la escalera es
+// sindicación pública → páginas con tu sesión → caché. Vídeo: mejor copia o
+// ahorro de datos según el ajuste.
 // ---------------------------------------------------------------------------
 
 export async function resolve(ref) {
