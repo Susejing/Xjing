@@ -1,8 +1,18 @@
 // ============================================================================
 // XJING — X (Twitter) dentro de Kino · por Susejing
-// v0.1.0 «EL CANDADO»
+// v0.1.1 «EL ARREGLO DEL INICIO»
 //
-// Qué trae esta primera versión:
+// Cambios 0.1.1:
+//   · home() devuelve el ARREGLO de filas directo (como la plantilla archive
+//     y el fork): un objeto { rows: … } Kino lo lee como «sin catálogos».
+//   · Sin sesión el Inicio no revienta: muestra una fila que guía a iniciar.
+//   · El @handle de respaldo sale del catálogo (verify_credentials de X está
+//     retirándose: cada vez contesta peor).
+//   · El catálogo solo se reescribe cuando llega algo nuevo: el job tiene un
+//     presupuesto de escritura por corrida (256 KB) y reescribirlo entero sin
+//     cambios lo agotaba (quedó «En pausa tras 4 errores seguidos»).
+//
+// Qué trae desde la 0.1.0:
 //   · Inicio de sesión de dos vías: ventana de X dentro de Kino
 //     (enhancements["20"].visualBrowser) o cookies auth_token + ct0 pegadas
 //     a mano (para TV sin WebView o el app de escritorio).
@@ -41,7 +51,7 @@ const ACCOUNT_KEY = "xjing:cuenta:v1";
 const MEDIA_MAX = 200;
 const MEDIA_MAX_CHARS = 150000;
 const CATALOG_MAX_ITEMS = 300;
-const CATALOG_MAX_CHARS = 400000;
+const CATALOG_MAX_CHARS = 220000;
 
 // Las banderas que la web de X manda hoy con sus consultas de línea.
 const FEATURES = {
@@ -207,6 +217,18 @@ async function quienSoy(cookieAlterna, timeoutMs) {
   var handle = cuerpo && typeof cuerpo.screen_name === "string" ? cuerpo.screen_name : "";
   recordarCuenta(handle);
   return handle;
+}
+
+// El último autor que pasó por el catálogo: respaldo del @handle cuando el
+// verify_credentials de X no contesta.
+function handleDelCatalogo() {
+  try {
+    var cat = leerCatalogo();
+    for (var i = 0; i < cat.items.length; i++) {
+      if (cat.items[i] && cat.items[i].handle) return cat.items[i].handle;
+    }
+  } catch (e) { /* sin catálogo */ }
+  return "";
 }
 
 // ---------------------------------------------------------------------------
@@ -378,29 +400,28 @@ async function descubrirIds() {
 // Páginas GraphQL (guardados e Inicio)
 // ---------------------------------------------------------------------------
 
-function consultaLinea(nombre, variables, ids, alternativa) {
-  var id = ids;
+function consultaLinea(nombre, variables, id) {
   var q =
     "?variables=" + encodeURIComponent(JSON.stringify(variables)) +
     "&features=" + encodeURIComponent(JSON.stringify(FEATURES)) +
     "&fieldToggles=" + encodeURIComponent(JSON.stringify(FIELD_TOGGLES));
-  return { url: X + "/i/api/graphql/" + id + "/" + nombre + q, id: id, alternativa: alternativa };
+  return X + "/i/api/graphql/" + id + "/" + nombre + q;
 }
 
 async function paginaDe(nombre, id, cursor, opciones) {
   var op = opciones || {};
   var variables = { count: op.count || 40, includePromotedContent: false };
   if (cursor) variables.cursor = cursor;
-  var c = consultaLinea(nombre, variables, id);
-  var r = await pedirX(c.url, { timeoutMs: op.timeoutMs || 15000 });
+  var url = consultaLinea(nombre, variables, id);
+  var r = await pedirX(url, { timeoutMs: op.timeoutMs || 15000 });
 
   // 400/404/422 con un identificador viejo: se busca el nuevo una vez y se repite.
   if (r.status === 400 || r.status === 404 || r.status === 422) {
     var nuevos = await descubrirIds();
     var fresco = nombre === "Bookmarks" ? nuevos.Bookmarks : nuevos.HomeTimeline;
     if (fresco && fresco !== id) {
-      c = consultaLinea(nombre, variables, fresco);
-      r = await pedirX(c.url, { timeoutMs: op.timeoutMs || 15000 });
+      url = consultaLinea(nombre, variables, fresco);
+      r = await pedirX(url, { timeoutMs: op.timeoutMs || 15000 });
     }
   }
 
@@ -588,7 +609,7 @@ function anioDe(tuit) {
 }
 
 // ---------------------------------------------------------------------------
-// Un tuit + un medio → título de Kino (vídeo o foto, JAMÁS adult: Xjing es
+// Un tuit + un medio → título de Kino (vídeo o foto; JAMÁS adult: Xjing es
 // un plugin general: lo que la persona guarda entra a su biblioteca normal).
 // ---------------------------------------------------------------------------
 
@@ -678,7 +699,7 @@ function paginaAItems(json, fuente) {
       var envuelto = destaparTuit(resultados[j]);
       if (!envuelto) continue;
       var tuitId = typeof envuelto.rest_id === "string" ? envuelto.rest_id : "";
-      if (!tuitId || vistos[tuitId]) continue;
+      if (!tuitId || vistos[tuitId + ":0"]) continue;
       var tuit = destaparRetweet(envuelto);
       var handle = autorDe(tuit) || ultimoAutor;
       if (handle) ultimoAutor = handle;
@@ -736,14 +757,21 @@ function sumarCatalogo(items) {
     var cat = leerCatalogo();
     var indice = {};
     for (var i = 0; i < cat.items.length; i++) indice[cat.items[i].id] = true;
+    var nuevas = 0;
     for (var j = items.length - 1; j >= 0; j--) {
       var it = items[j];
       if (indice[it.id]) {
-        // ya estaba: lo refresca y lo sube al frente
+        // Ya estaba: se refresca y sube al frente.
         cat.items = cat.items.filter(function (x) { return x.id !== it.id; });
+      } else {
+        nuevas++;
       }
       cat.items.unshift(it);
     }
+    // Si no llegó nada nuevo NO se reescribe todo el catálogo: el job tiene
+    // un presupuesto de escritura por corrida y reescribirlo entero sin
+    // cambios lo agotaba (quedó «En pausa tras 4 errores seguidos»).
+    if (!nuevas) return;
     guardarCatalogo(cat);
   } catch (e) {
     kino.log("catalogo sumar:", e && e.message);
@@ -844,9 +872,13 @@ export async function settingsStatus() {
     if (e && e.code === "auth_required") {
       return { estado: "La sesión venció: vuelve a iniciar sesión", hide: [] };
     }
-    return { estado: "Sesión puesta (no se pudo verificar ahora)", hide: ["link", "ayuda"] };
+    handle = "";
   }
-  if (handle) return { estado: "Conectado como @" + handle, hide: ["link", "ayuda"] };
+  if (!handle) handle = handleDelCatalogo();
+  if (handle) {
+    recordarCuenta(handle);
+    return { estado: "Conectado como @" + handle, hide: ["link", "ayuda"] };
+  }
   return { estado: "Sesión puesta", hide: ["link", "ayuda"] };
 }
 
@@ -928,12 +960,24 @@ export async function validateSettings(valores) {
 // ---------------------------------------------------------------------------
 // Home: Inicio y Guardados, cada uno por su lado (si un caudal falla, el otro
 // sigue: con Promise.allSettled ninguno tumba al compañero).
+// Kino espera el ARREGLO de filas directo (así lo devuelven la plantilla
+// archive y el fork): un objeto { rows: … } lo lee como «sin catálogos».
 // ---------------------------------------------------------------------------
 
 export async function home() {
-  exigirSesion();
   var filas = [];
   var handle = cuentaGuardada();
+
+  if (!conSesion()) {
+    // Sin sesión no se tumba el Inicio con un error: se guía a la persona.
+    return [{
+      id: "sin-sesion",
+      title: "Inicia sesión en Ajustes ▸ Xjing ▸ Iniciar sesión en X",
+      ref: "bm",
+      genre: "entretenimiento",
+      items: []
+    }];
+  }
 
   var colas = await Promise.allSettled([
     paginaInicio(null, { count: 20, timeoutMs: 12000 }),
@@ -969,7 +1013,7 @@ export async function home() {
       items: guardados.items
     });
   }
-  return { rows: filas };
+  return filas;
 }
 
 export async function browse(ref, cursor) {
@@ -1072,7 +1116,8 @@ export async function resolve(ref) {
 // ---------------------------------------------------------------------------
 // Trabajo en segundo plano (capability "schedule", manifest jobs): refresca
 // el Inicio y los guardados para que la búsqueda local tenga material fresco.
-// Límites del job: 20 s y 10 peticiones — una página de cada lista cabe.
+// Límites del job: 20 s, 10 peticiones y 256 KB escritos por corrida — por
+// eso el catálogo solo se reescribe cuando llegó algo nuevo.
 // ---------------------------------------------------------------------------
 
 export async function job(ctx) {
