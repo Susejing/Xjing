@@ -799,6 +799,7 @@ function itemDe(tuit, media, indice, tuitId, handle) {
 
   var texto = textoTuit(tuit);
 
+
   var primera = texto.split("\n")[0].trim();
 
   var titulo = primera || (handle ? (tipo === "video" ? "Video de @" + handle : "Foto de @" + handle) : "Publicación de X");
@@ -1598,6 +1599,7 @@ function pantallaFoto(s, d) {
 }
 
 function pestañaFotos(d) {
+
   var kids = [
 
     { type: "Text", text: "Fotos de X", style: "h4" },
@@ -1676,7 +1678,7 @@ function pestañaCuenta(d) {
     kids.push({ type: "Text", text: String(d.diag[dg]).slice(0, 200), style: "caption" });
   }
   kids.push({ type: "Divider" });
-  kids.push({ type: "TextButton", key: "recargarCta", labelText: "Recargar", icon: "refresh", onPressed: { event: "recargar" } });
+  kids.push({ type: "TextButton", key: "recargarCta", labelText: "Recargar", icon: "refresh", onPressed: { event: "recargar", timeoutMs: 30000 } });
   kids.push({ type: "TextButton", key: "limpiarCta", labelText: "Vaciar caché y catálogo", icon: "delete", onPressed: { event: "limpiar" } });
   if (d.cuenta || conSesion()) {
     kids.push({ type: "TextButton", key: "salirCta", labelText: "Cerrar sesión de X", icon: "lock", onPressed: { event: "salir" } });
@@ -1695,7 +1697,7 @@ function pestañaInicio(d) {
       type: "emptyState",
       title: d.cuenta ? "Nada por aquí todavía" : "Sin sesión",
       text: d.cuenta
-        ? "Cuando tu Inicio, tus Elementos guardados o tus Me gusta traigan vídeos, aparecen aquí."
+        ? "Toca «Recargar» para traer los vídeos de X; cuando traigan, aparecen aquí."
         : "Vincula tu cuenta en Ajustes ▸ Xjing ▸ Iniciar sesión en X.",
       icon: d.cuenta ? "info" : "person"
     });
@@ -1705,7 +1707,7 @@ function pestañaInicio(d) {
   for (var dg = 0; dg < (d.diag || []).length; dg++) {
     kids.push({ type: "Text", text: String(d.diag[dg]).slice(0, 200), style: "caption" });
   }
-  kids.push({ type: "TextButton", key: "recargarIni", labelText: "Recargar", icon: "refresh", onPressed: { event: "recargar" } });
+  kids.push({ type: "TextButton", key: "recargarIni", labelText: "Recargar", icon: "refresh", onPressed: { event: "recargar", timeoutMs: 30000 } });
   return kids;
 }
 
@@ -1760,10 +1762,7 @@ async function eventoReal(ev) {
     var state = { tab: v, vista: null };
     if (!(e.state && e.state.data)) {
       var recuerdoTab = leerPantalla();
-      if (recuerdoTab) state.data = recuerdoTab;
-      else {
-        try { state.data = await cargarPantalla(v === "favoritos"); } catch (err) { state.data = pantallaVacia(); }
-      }
+      state.data = recuerdoTab || pantallaVacia();
     } else if (v === "favoritos" && e.state.data.gustanCargado !== true) {
       try { state.data = await cargarPantalla(true, e.state.data); } catch (err) { state.data = e.state.data; }
     }
@@ -1771,11 +1770,15 @@ async function eventoReal(ev) {
   }
   if (e.name === "open" || e.name === "recargar") {
     if (e.name === "open") {
+      // Primero pintar, SIEMPRE (Gallery 1.0.4 en serio): abrir jamás toca la
+      // red, ni siquiera la primera vez. La red vive en el botón Recargar
+      // (30 s propios), en la pestaña Favoritos y en el trabajo de fondo.
       var recuerdo = leerPantalla();
       if (recuerdo) {
         recuerdo.delRecuerdo = true;
         return { state: { data: recuerdo, vista: null } };
       }
+      return { state: { data: pantallaVacia(), vista: null } };
     }
     try {
       return { state: { data: await cargarPantalla(), vista: null } };
