@@ -29,7 +29,7 @@
   "jobs": [
     {
       "id": "refrescar",
-      "label": { "es": "Refrescar el Inicio, los guardados y los Me gusta", "en": "Refresh Home, bookmarks and likes" },
+      "label": { "es": "Refrescar las líneas de tu cuenta X", "en": "Refresh your X timelines" },
       "everyMin": 60,
       "everyOptions": [15, 30, 60, 120, 360, 720],
       "enabledBy": "segundoplano"
