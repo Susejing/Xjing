@@ -89,6 +89,10 @@ const BEARER =
 // Semillas conocidas; si X las rota, descubrirIds() trae las buenas.
 const SEMILLA_BOOKMARKS = "fjf5b5Lu82lYMSBRhppK2g";
 const SEMILLA_HOME = "c-CzHF1LboFilMpsx4ZCrQ";
+// Semillas de Likes y de la búsqueda (twitter-openapi vía public-clis/twitter-cli,
+// refrescadas el 27 nov 2026; su Bookmarks coincide con nuestra semilla viva).
+const SEMILLA_LIKES = "ZjyvI1V9gajq5eclHCObzA";
+const SEMILLA_SEARCH = "vLHjqbDv7TPFMBkIIO1nOA";
 
 const OPS_KEY = "xjing:ops:v1";
 const CATALOG_KEY = "xjing:catalogo:v1";
@@ -130,6 +134,48 @@ const FEATURES = {
   responsive_web_media_download_video_enabled: true,
   hidden_profile_subscriptions_enabled: true,
   subscriptions_verification_info_enabled: true
+};
+
+const SEARCH_FEATURES = {
+  articles_preview_enabled: true,
+  c9s_tweet_anatomy_moderator_badge_enabled: true,
+  communities_web_enable_tweet_community_results_fetch: true,
+  creator_subscriptions_quote_tweet_preview_enabled: false,
+  creator_subscriptions_tweet_preview_api_enabled: true,
+  freedom_of_speech_not_reach_fetch_enabled: true,
+  graphql_is_translatable_rweb_tweet_is_translatable_enabled: true,
+  longform_notetweets_consumption_enabled: true,
+  longform_notetweets_inline_media_enabled: true,
+  longform_notetweets_rich_text_read_enabled: true,
+  responsive_web_edit_tweet_api_enabled: true,
+  responsive_web_enhance_cards_enabled: false,
+  responsive_web_graphql_exclude_directive_enabled: true,
+  responsive_web_graphql_skip_user_profile_image_extensions_enabled: false,
+  responsive_web_grok_community_note_auto_translation_is_enabled: false,
+  responsive_web_graphql_timeline_navigation_enabled: true,
+  responsive_web_grok_imagine_annotation_enabled: false,
+  responsive_web_media_download_video_enabled: false,
+  responsive_web_profile_redirect_enabled: true,
+  responsive_web_twitter_article_tweet_consumption_enabled: true,
+  rweb_tipjar_consumption_enabled: true,
+  rweb_video_timestamps_enabled: true,
+  standardized_nudges_misinfo: true,
+  tweet_awards_web_tipping_enabled: false,
+  tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled: true,
+  tweet_with_visibility_results_prefer_gql_media_interstitial_enabled: false,
+  tweetypie_unmention_optimization_enabled: true,
+  verified_phone_label_enabled: false,
+  view_counts_everywhere_api_enabled: true,
+  responsive_web_grok_analyze_button_fetch_trends_enabled: false,
+  premium_content_api_read_enabled: false,
+  profile_label_improvements_pcf_label_in_post_enabled: false,
+  responsive_web_grok_share_attachment_enabled: false,
+  responsive_web_grok_analyze_post_followups_enabled: false,
+  responsive_web_grok_image_annotation_enabled: false,
+  responsive_web_grok_analysis_button_from_backend: false,
+  responsive_web_jetfuel_frame: false,
+  rweb_video_screen_enabled: true,
+  responsive_web_grok_show_grok_translated_post: true
 };
 
 const FIELD_TOGGLES = {
@@ -307,8 +353,8 @@ function idsConsulta() {
   return {
     Bookmarks: ops.Bookmarks || SEMILLA_BOOKMARKS,
     HomeTimeline: ops.HomeTimeline || SEMILLA_HOME,
-    Search: ops.Search || "",
-    Likes: ops.Likes || ""
+    Search: ops.Search || SEMILLA_SEARCH,
+    Likes: ops.Likes || SEMILLA_LIKES
   };
 }
 
@@ -382,13 +428,13 @@ async function descubrirIds() {
   var re = /https:\/\/abs\.twimg\.com\/[A-Za-z0-9._~\-\/]+\.js/g;
   var m;
   while ((m = re.exec(html)) !== null) {
-    if (urls.indexOf(m[0]) < 0 && urls.length < 6) urls.push(m[0]);
+    if (urls.indexOf(m[0]) < 0 && urls.length < 10) urls.push(m[0]);
   }
   var cuerpos = [];
   for (var i = 0; i < urls.length; i++) {
     if (Date.now() - inicio > 12000) break;
     try {
-      var r = await kino.fetch(urls[i], { headers: { accept: "*/*" }, timeoutMs: 8000, cookies: false, maxBytes: 1500000 });
+      var r = await kino.fetch(urls[i], { headers: { accept: "*/*" }, timeoutMs: 8000, cookies: false, maxBytes: 3000000 });
       if (!r.ok) continue;
       var cuerpo = r.text();
       cuerpos.push(cuerpo);
@@ -418,7 +464,7 @@ async function descubrirIds() {
         if (!mHash) continue;
         var paquete = "https://abs.twimg.com/responsive-web/client-web/" + diferidos[n] + "." + mHash[1] + "a.js";
         try {
-          var rp = await kino.fetch(paquete, { headers: { accept: "*/*" }, timeoutMs: 8000, cookies: false, maxBytes: 1500000 });
+          var rp = await kino.fetch(paquete, { headers: { accept: "*/*" }, timeoutMs: 8000, cookies: false, maxBytes: 3000000 });
           if (!rp.ok) continue;
           escanear(rp.text());
         } catch (e) { continue; }
@@ -449,10 +495,10 @@ async function descubrirIds() {
 // Páginas GraphQL (guardados e Inicio)
 // ---------------------------------------------------------------------------
 
-function consultaLinea(nombre, variables, id) {
+function consultaLinea(nombre, variables, id, features) {
   var q =
     "?variables=" + encodeURIComponent(JSON.stringify(variables)) +
-    "&features=" + encodeURIComponent(JSON.stringify(FEATURES)) +
+    "&features=" + encodeURIComponent(JSON.stringify(features || FEATURES)) +
     "&fieldToggles=" + encodeURIComponent(JSON.stringify(FIELD_TOGGLES));
   return X + "/i/api/graphql/" + id + "/" + nombre + q;
 }
@@ -462,7 +508,7 @@ async function paginaDe(nombre, id, cursor, opciones) {
   var variables = { count: op.count || 40, includePromotedContent: false };
   if (cursor) variables.cursor = cursor;
   if (op.extra) { for (var kExtra in op.extra) variables[kExtra] = op.extra[kExtra]; }
-  var url = consultaLinea(nombre, variables, id);
+  var url = consultaLinea(nombre, variables, id, op.features);
   var r = await pedirX(url, { timeoutMs: op.timeoutMs || 15000 });
 
   // 400/404/422 con un identificador viejo: se busca el nuevo una vez y se repite.
@@ -473,7 +519,7 @@ async function paginaDe(nombre, id, cursor, opciones) {
       : nombre === "SearchTimeline" ? nuevos.Search
       : nuevos.HomeTimeline;
     if (fresco && fresco !== id) {
-      url = consultaLinea(nombre, variables, fresco);
+      url = consultaLinea(nombre, variables, fresco, op.features);
       r = await pedirX(url, { timeoutMs: op.timeoutMs || 15000 });
     }
   }
@@ -515,7 +561,22 @@ function paginaInicio(cursor, opciones) {
 function paginaMeGusta(cursor, opciones) {
   var id = idsConsulta().Likes;
   if (!id) return null;
-  return paginaDe("LikesTimeline", id, cursor, opciones);
+  // La tabla actual de X llama a esta operación «Likes»; «LikesTimeline» es el
+  // nombre del paquete de su web. Se prueban los dos con el mismo id.
+  return paginaConNombres(["Likes", "LikesTimeline"], id, cursor, opciones);
+}
+
+async function paginaConNombres(nombres, id, cursor, opciones) {
+  var ultimo = null;
+  for (var i = 0; i < nombres.length; i++) {
+    try {
+      return await paginaDe(nombres[i], id, cursor, opciones);
+    } catch (e) {
+      ultimo = e;
+      if (!(e && /(400|404|422)/.test(String((e && e.message) || e)))) throw e;
+    }
+  }
+  throw ultimo;
 }
 
 // ---------------------------------------------------------------------------
@@ -1169,20 +1230,33 @@ export async function browse(ref, cursor) {
     throw kino.error("not_found", "ref " + String(ref).slice(0, 40));
   }
   var fuente = esInicio ? "HomeTimeline" : esGuardados ? "Bookmarks" : "Likes";
-  var pag = esInicio
-    ? await paginaInicio(cursor || null, { count: 40, timeoutMs: 14000 })
-    : esGuardados
-      ? await paginaGuardados(cursor || null, { count: 40, timeoutMs: 14000 })
-      : await paginaMeGusta(cursor || null, { count: 40, timeoutMs: 14000 });
-  if (!pag) {
-    throw kino.error("not_found", "likes sin id", {
-      userMessage: "Xjing todavía no conoce el identificador de «Likes» de tu cuenta. " +
-        "Abre el Inicio del plugin y vuelve a entrar, o pega «likes:código» en Ajustes ▸ Xjing ▸ Identificador de la API."
-    });
+  // Una página de X trae pocas publicaciones con vídeo: se juntan hasta 3
+  // páginas para que «Ver más» siempre traiga una ración decente.
+  var items = [];
+  var vistos = {};
+  var siguiente = cursor || null;
+  for (var vuelta = 0; vuelta < 3; vuelta++) {
+    var pag = esInicio
+      ? await paginaInicio(siguiente, { count: 40, timeoutMs: 14000 })
+      : esGuardados
+        ? await paginaGuardados(siguiente, { count: 40, timeoutMs: 14000 })
+        : await paginaMeGusta(siguiente, { count: 40, timeoutMs: 14000 });
+    if (!pag) {
+      throw kino.error("not_found", "likes sin id", {
+        userMessage: "Xjing todavía no conoce el identificador de «Likes» de tu cuenta. " +
+          "Abre el Inicio del plugin y vuelve a entrar, o pega «likes:código» en Ajustes ▸ Xjing ▸ Identificador de la API."
+      });
+    }
+    var leida = paginaAItems(pag, fuente);
+    var deVideo = soloVideos(leida.items);
+    for (var j = 0; j < deVideo.length; j++) {
+      if (!vistos[deVideo[j].id]) { vistos[deVideo[j].id] = true; items.push(deVideo[j]); }
+    }
+    siguiente = leida.next || null;
+    if (!siguiente || items.length >= 15) break;
   }
-  var leida = paginaAItems(pag, fuente);
-  var out = { items: soloVideos(leida.items) };
-  if (leida.next) out.next = leida.next;
+  var out = { items: items };
+  if (siguiente) out.next = siguiente;
   return out;
 }
 
@@ -1198,9 +1272,14 @@ export async function search(query) {
     if (conSesion()) {
       var idBusqueda = idsConsulta().Search;
       if (idBusqueda) {
+        // Solo vídeos nativos en la búsqueda general (truco del fork); si la
+        // persona ya escribió operadores (from:, lang:…), se respetan tal cual.
+        var consultaReal = /(^|\s)(from|to|since|until|min_faves|min_retweets|lang|filter|url|exclude|geocode):/i.test(texto)
+          ? texto
+          : texto + " filter:native_video";
         var pagBusqueda = await paginaDe("SearchTimeline", idBusqueda, null, {
-          count: 40, timeoutMs: 14000,
-          extra: { rawQuery: texto, product: "Top", querySource: "typed_query" }
+          count: 40, timeoutMs: 14000, features: SEARCH_FEATURES,
+          extra: { rawQuery: consultaReal, product: "Top", querySource: "typed_query" }
         });
         var leidaBusqueda = paginaAItems(pagBusqueda, "SearchTimeline");
         var itemsBusqueda = soloVideos(leidaBusqueda.items);
@@ -1316,7 +1395,7 @@ function limpiarId(valor) {
 function fotosDelCatalogo(limite) {
   var cat = leerCatalogo().items || [];
   var out = [];
-  for (var i = 0; i < cat.length && out.length < (limite || 48); i++) {
+  for (var i = 0; i < cat.length && out.length < (limite || 120); i++) {
     var it = cat[i];
     if (it && it.foto === true && it.poster) out.push(it);
   }
@@ -1350,7 +1429,7 @@ async function cargarPantalla() {
     inicio: [], guardados: [], gustan: [], fotos: [], diag: [], likesSinId: false
   };
   if (!conSesion()) {
-    data.fotos = fotosDelCatalogo(48);
+    data.fotos = fotosDelCatalogo(120);
     return data;
   }
 
@@ -1373,14 +1452,14 @@ async function cargarPantalla() {
     }
   }
   data.likesSinId = !idsConsulta().Likes;
-  data.fotos = fotosDelCatalogo(48);
+  data.fotos = fotosDelCatalogo(120);
   return data;
 }
 
 function pantallaVacia() {
   return {
     cuenta: cuentaGuardada() || handleDelCatalogo(),
-    inicio: [], guardados: [], gustan: [], fotos: fotosDelCatalogo(48), diag: [], likesSinId: !idsConsulta().Likes
+    inicio: [], guardados: [], gustan: [], fotos: fotosDelCatalogo(120), diag: [], likesSinId: !idsConsulta().Likes
   };
 }
 
