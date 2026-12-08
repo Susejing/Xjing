@@ -93,11 +93,16 @@ const SEMILLA_HOME = "c-CzHF1LboFilMpsx4ZCrQ";
 // refrescadas el 27 nov 2026; su Bookmarks coincide con nuestra semilla viva).
 const SEMILLA_LIKES = "ZjyvI1V9gajq5eclHCObzA";
 const SEMILLA_SEARCH = "vLHjqbDv7TPFMBkIIO1nOA";
+// UserByScreenName (twitter-openapi vía twitter-cli, 27 nov 2026): para pedir
+// el userId propio cuando el verify_credentials de X no contesta.
+const SEMILLA_USER = "AMIBMjtxEEATh4z8V9GtRg";
 
 const OPS_KEY = "xjing:ops:v1";
 const CATALOG_KEY = "xjing:catalogo:v1";
 const MEDIA_KEY = "xjing:media:v1";
 const ACCOUNT_KEY = "xjing:cuenta:v1";
+const LIKES_BREAK_KEY = "xjing:likes:pausa:v1";
+const USER_KEY = "xjing:usuario:v1";
 
 const MEDIA_MAX = 200;
 const MEDIA_MAX_CHARS = 150000;
@@ -308,6 +313,9 @@ async function quienSoy(cookieAlterna, timeoutMs) {
   var cuerpo;
   try { cuerpo = r.json(); } catch (e) { return ""; }
   var handle = cuerpo && typeof cuerpo.screen_name === "string" ? cuerpo.screen_name : "";
+  if (cuerpo && typeof cuerpo.id_str === "string" && cuerpo.id_str) {
+    try { kino.storage.set(USER_KEY, cuerpo.id_str); } catch (e) { /* la próxima vez se pide */ }
+  }
   recordarCuenta(handle);
   return handle;
 }
@@ -511,21 +519,10 @@ async function paginaDe(nombre, id, cursor, opciones) {
   var url = consultaLinea(nombre, variables, id, op.features);
   var r = await pedirX(url, { timeoutMs: op.timeoutMs || 15000 });
 
-  // 400/404/422 con un identificador viejo: se busca el nuevo una vez y se repite.
-  // El camino pasivo (pantalla abierta, trabajo, búsqueda) NO puede pagar un
-  // escaneo de 24 s: con sinDescubrimiento falla rápido y el botón «Buscar el
-  // identificador ahora» es quien lanza el escaneo con su propio presupuesto.
-  if ((r.status === 400 || r.status === 404 || r.status === 422) && !op.sinDescubrimiento) {
-    var nuevos = await descubrirIds();
-    var fresco = nombre === "Bookmarks" ? nuevos.Bookmarks
-      : nombre === "Likes" || nombre === "LikesTimeline" ? nuevos.Likes
-      : nombre === "SearchTimeline" ? nuevos.Search
-      : nuevos.HomeTimeline;
-    if (fresco && fresco !== id) {
-      url = consultaLinea(nombre, variables, fresco, op.features);
-      r = await pedirX(url, { timeoutMs: op.timeoutMs || 15000 });
-    }
-  }
+  // 400/404/422: X rechazó el identificador o la consulta. NADA de escaneos
+  // automáticos aquí (un escaneo de 24 s tumba la pantalla abierta): falla
+  // rápido con el mensaje honesto; el botón «Buscar el identificador ahora»
+  // es quien busca códigos nuevos con su propio presupuesto.
 
   if (!r.ok) {
     if (r.status === 400 || r.status === 404 || r.status === 422) {
@@ -561,15 +558,57 @@ function paginaInicio(cursor, opciones) {
 // Me gusta (LikesTimeline). Sin identificador NO se descubre en línea aquí
 // (descubrirIds puede tardar 24 s y tumba la llamada que lo espera): la fila
 // se salta en silencio hasta que un intento de X o el escape manual lo traigan.
-function paginaMeGusta(cursor, opciones) {
-  var id = idsConsulta().Likes;
-  if (!id) return null;
-  // La tabla actual de X llama a esta operación «Likes»; «LikesTimeline» es el
-  // nombre del paquete de su web. Se prueban los dos con el mismo id.
-  return paginaConNombres(["Likes", "LikesTimeline"], id, cursor, opciones);
+// X rechaza la lista de Me gusta sin el userId de la persona (la web de X
+// siempre lo manda). Se guarda al validar la sesión y, si falta, se pide UNA
+// vez con UserByScreenName y queda en storage.
+function likesEnPausa() {
+  var t = Number(kino.storage.get(LIKES_BREAK_KEY) || 0);
+  return t > 0 && Date.now() - t < 10 * 60 * 1000;
+}
+function pausarLikes() {
+  try { kino.storage.set(LIKES_BREAK_KEY, String(Date.now())); } catch (e) { /* sin pausa igual falla */ }
+}
+function idPropio() {
+  var v = kino.storage.get(USER_KEY);
+  return typeof v === "string" && v ? v : "";
+}
+async function idPropioSeguro() {
+  var id = idPropio();
+  if (id) return id;
+  var handle = cuentaGuardada() || handleDelCatalogo();
+  if (!handle) return "";
+  try {
+    var url = consultaLinea("UserByScreenName", { screen_name: handle }, SEMILLA_USER);
+    var r = await pedirX(url, { timeoutMs: 6000 });
+    if (!r.ok) return "";
+    var cuerpo = r.json();
+    var resultado = cuerpo && cuerpo.data && cuerpo.data.user && cuerpo.data.user.result;
+    var rid = resultado && typeof resultado.rest_id === "string" ? resultado.rest_id : "";
+    if (rid) { try { kino.storage.set(USER_KEY, rid); } catch (e) { /* la próxima vez se pide */ } }
+    return rid;
+  } catch (e) {
+    return "";
+  }
 }
 
-async function paginaConNombres(nombres, id, cursor, opciones) {
+async function paginaMeGusta(cursor, opciones) {
+  if (likesEnPausa()) return null;
+  var id = idsConsulta().Likes;
+  if (!id) return null;
+  var userId = await idPropioSeguro();
+  if (!userId) return null;
+  // La tabla actual de X llama a esta operación «Likes»; «LikesTimeline» es el
+  // nombre del paquete de su web. Se prueban los dos con el mismo id.
+  try {
+    return await paginaConNombres(["Likes", "LikesTimeline"], id, cursor, userId, opciones);
+  } catch (e) {
+    // Pausa SOLO cuando X rechazó la consulta (400/404/422), no con red lenta.
+    if (e && /(400|404|422)/.test(String((e && e.message) || e))) pausarLikes();
+    throw e;
+  }
+}
+
+async function paginaConNombres(nombres, id, cursor, userId, opciones) {
   var ultimo = null;
   var base = opciones || {};
   for (var i = 0; i < nombres.length; i++) {
@@ -579,6 +618,7 @@ async function paginaConNombres(nombres, id, cursor, opciones) {
     for (var k in base) op[k] = base[k];
     op.sinDescubrimiento = true;
     if (!op.timeoutMs || op.timeoutMs > 9000) op.timeoutMs = 9000;
+    if (userId) op.extra = { userId: userId };
     try {
       return await paginaDe(nombres[i], id, cursor, op);
     } catch (e) {
@@ -1182,9 +1222,9 @@ export async function home() {
   }
 
   var colas = await Promise.allSettled([
-    paginaInicio(null, { count: 20, timeoutMs: 12000 }),
-    paginaGuardados(null, { count: 20, timeoutMs: 12000 }),
-    paginaMeGusta(null, { count: 20, timeoutMs: 12000 })
+    paginaInicio(null, { count: 20, timeoutMs: 9000 }),
+    paginaGuardados(null, { count: 20, timeoutMs: 9000 }),
+    paginaMeGusta(null, { count: 20, timeoutMs: 9000 })
   ]);
 
   var pagInicio = colas[0].status === "fulfilled" ? colas[0].value : null;
@@ -1444,9 +1484,9 @@ async function cargarPantalla() {
   }
 
   var colas = await Promise.allSettled([
-    paginaInicio(null, { count: 20, timeoutMs: 12000 }),
-    paginaGuardados(null, { count: 20, timeoutMs: 12000 }),
-    paginaMeGusta(null, { count: 20, timeoutMs: 12000 })
+    paginaInicio(null, { count: 20, timeoutMs: 9000 }),
+    paginaGuardados(null, { count: 20, timeoutMs: 9000 }),
+    paginaMeGusta(null, { count: 20, timeoutMs: 9000 })
   ]);
   var fuentes = ["HomeTimeline", "Bookmarks", "Likes"];
   var claves = ["inicio", "guardados", "gustan"];
@@ -1461,7 +1501,7 @@ async function cargarPantalla() {
       data.diag.push(claves[i] + ": " + (e && e.code || "?"));
     }
   }
-  data.likesSinId = !idsConsulta().Likes;
+  data.likesSinId = !idsConsulta().Likes || likesEnPausa();
   data.fotos = fotosDelCatalogo(120);
   return data;
 }
@@ -1556,7 +1596,7 @@ function pestañaFavoritos(d) {
     kids.push({
       type: "emptyState",
       title: "Falta el identificador de Me gusta",
-      text: "Xjing todavía no conoce el código que X usa para tu lista de Me gusta. Toca el botón: lo busca en la web de X (tarda unos segundos).",
+      text: "Xjing no pudo leer tus Me gusta: o le falta el código de su API o X rechazó la consulta. Toca el botón: lo vuelve a intentar (tarda unos segundos).",
       icon: "heart"
     });
     kids.push({ type: "ElevatedButton", key: "descubrirBtn", labelText: "Buscar el identificador ahora", icon: "search", onPressed: { event: "descubrir", timeoutMs: 30000 } });
@@ -1691,6 +1731,7 @@ async function eventoReal(ev) {
   }
   if (e.name === "descubrir") {
     try { await descubrirIds(); } catch (err) { /* el resultado manda */ }
+    try { kino.storage.remove(LIKES_BREAK_KEY); } catch (err2) { /* igual sirve */ }
     try {
       var data = await cargarPantalla();
       return {
