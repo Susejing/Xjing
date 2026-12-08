@@ -1,7 +1,7 @@
 {
   "id": "xjing",
   "name": "Xjing",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "apiVersion": 20,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -17,21 +17,52 @@
     "surface": "#16202B",
     "highlight": "#F2F6FA"
   },
-  "hosts": ["x.com", "twitter.com", "api.x.com", "api.twitter.com", "abs.twimg.com", "pbs.twimg.com", "video.twimg.com", "cdn.syndication.twimg.com"],
-  "capabilities": ["home", "browse", "search", "resolve", "schedule", "storageLarge", "screen", "download"],
+  "hosts": [
+    "x.com",
+    "twitter.com",
+    "api.x.com",
+    "api.twitter.com",
+    "abs.twimg.com",
+    "pbs.twimg.com",
+    "video.twimg.com",
+    "cdn.syndication.twimg.com"
+  ],
+  "capabilities": [
+    "home",
+    "browse",
+    "search",
+    "resolve",
+    "schedule",
+    "storageLarge",
+    "screen",
+    "download"
+  ],
   "screen": {
     "label": "Xjing",
     "labelEn": "Xjing",
     "icon": "movie",
     "menuOpens": "screen",
-    "opensFrom": ["menu", "settings"]
+    "opensFrom": [
+      "menu",
+      "settings"
+    ]
   },
   "jobs": [
     {
       "id": "refrescar",
-      "label": { "es": "Refrescar las líneas de tu cuenta X", "en": "Refresh your X timelines" },
+      "label": {
+        "es": "Refrescar las líneas de tu cuenta X",
+        "en": "Refresh your X timelines"
+      },
       "everyMin": 60,
-      "everyOptions": [15, 30, 60, 120, 360, 720],
+      "everyOptions": [
+        15,
+        30,
+        60,
+        120,
+        360,
+        720
+      ],
       "enabledBy": "segundoplano"
     }
   ],
@@ -96,8 +127,16 @@
       "type": "select",
       "default": "auto",
       "options": [
-        { "value": "auto", "label": "La mejor copia", "labelEn": "Best copy" },
-        { "value": "bajo", "label": "Ahorro de datos", "labelEn": "Data saver" }
+        {
+          "value": "auto",
+          "label": "La mejor copia",
+          "labelEn": "Best copy"
+        },
+        {
+          "value": "bajo",
+          "label": "Ahorro de datos",
+          "labelEn": "Data saver"
+        }
       ]
     },
     {

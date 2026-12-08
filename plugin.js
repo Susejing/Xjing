@@ -798,6 +798,7 @@ function itemDe(tuit, media, indice, tuitId, handle) {
 
   var texto = textoTuit(tuit);
   var primera = texto.split("\n")[0].trim();
+
   var titulo = primera || (handle ? (tipo === "video" ? "Video de @" + handle : "Foto de @" + handle) : "Publicación de X");
   if (titulo.length > 200) titulo = titulo.slice(0, 200);
 
@@ -1473,7 +1474,7 @@ function aItemsDeCarrusel(items, limite) {
 
 // Carga de datos de la pantalla. REGLA DE GALLERY: la red PRIMERO (tres
 // páginas en paralelo) y el catálogo del storage AL FINAL, jamás delante.
-async function cargarPantalla() {
+async function cargarPantalla(conGustan, previa) {
   var data = {
     cuenta: cuentaGuardada() || handleDelCatalogo(),
     inicio: [], guardados: [], gustan: [], fotos: [], diag: [], likesSinId: false
@@ -1483,13 +1484,22 @@ async function cargarPantalla() {
     return data;
   }
 
-  var colas = await Promise.allSettled([
+  if (previa) {
+    data.inicio = previa.inicio || [];
+    data.guardados = previa.guardados || [];
+    data.fotos = previa.fotos || [];
+    if (previa.cuenta) data.cuenta = previa.cuenta;
+  }
+  var pedirTodo = !(previa && previa.inicio && previa.guardados);
+  var colas = await Promise.allSettled(pedirTodo ? [
     paginaInicio(null, { count: 20, timeoutMs: 9000 }),
     paginaGuardados(null, { count: 20, timeoutMs: 9000 }),
-    paginaMeGusta(null, { count: 20, timeoutMs: 9000 })
+    conGustan === true ? paginaMeGusta(null, { count: 20, timeoutMs: 9000 }) : Promise.resolve(null)
+  ] : [
+    conGustan === true ? paginaMeGusta(null, { count: 20, timeoutMs: 9000 }) : Promise.resolve(null)
   ]);
-  var fuentes = ["HomeTimeline", "Bookmarks", "Likes"];
-  var claves = ["inicio", "guardados", "gustan"];
+  var fuentes = pedirTodo ? ["HomeTimeline", "Bookmarks", "Likes"] : ["Likes"];
+  var claves = pedirTodo ? ["inicio", "guardados", "gustan"] : ["gustan"];
   for (var i = 0; i < colas.length; i++) {
     if (colas[i].status !== "fulfilled" || !colas[i].value) {
       if (colas[i].status === "rejected") data.diag.push(claves[i] + ": " + ((colas[i].reason && colas[i].reason.code) || "?"));
@@ -1501,6 +1511,7 @@ async function cargarPantalla() {
       data.diag.push(claves[i] + ": " + (e && e.code || "?"));
     }
   }
+  data.gustanCargado = conGustan === true;
   data.likesSinId = !idsConsulta().Likes || likesEnPausa();
   data.fotos = fotosDelCatalogo(120);
   return data;
@@ -1588,6 +1599,7 @@ function pestañaFavoritos(d) {
     { type: "Text", text: "Mis vídeos favoritos", style: "h4" },
     { type: "Text", text: "Los vídeos de los tuits que marcaste con ❤ en X. También salen en la fila «Xjing · Me gusta» del Inicio de Kino.", style: "caption" }
   ];
+
   var items = aItemsDeCarrusel(d.gustan, 30);
   if (items.length) {
     // ref «lk»: Kino dibuja el «Ver más» del carrusel hacia browse(lk).
@@ -1714,14 +1726,16 @@ async function eventoReal(ev) {
   if (e.name === "tab") {
     var v = e.value === "fotos" ? "fotos" : e.value === "favoritos" ? "favoritos" : e.value === "cuenta" ? "cuenta" : "inicio";
     var state = { tab: v, vista: null };
-    if ((v === "inicio" || v === "favoritos") && !(e.state && e.state.data)) {
-      try { state.data = await cargarPantalla(); } catch (err) { state.data = pantallaVacia(); }
+    if (!(e.state && e.state.data)) {
+      try { state.data = await cargarPantalla(v === "favoritos"); } catch (err) { state.data = pantallaVacia(); }
+    } else if (v === "favoritos" && e.state.data.gustanCargado !== true) {
+      try { state.data = await cargarPantalla(true, e.state.data); } catch (err) { state.data = e.state.data; }
     }
     return { state: state };
   }
   if (e.name === "open" || e.name === "recargar") {
     try {
-      return { state: { data: await cargarPantalla(), vista: null } };
+      return { state: { data: await cargarPantalla(e.name === "recargar"), vista: null } };
     } catch (err) {
       return {
         state: { data: pantallaVacia() },
@@ -1733,7 +1747,7 @@ async function eventoReal(ev) {
     try { await descubrirIds(); } catch (err) { /* el resultado manda */ }
     try { kino.storage.remove(LIKES_BREAK_KEY); } catch (err2) { /* igual sirve */ }
     try {
-      var data = await cargarPantalla();
+      var data = await cargarPantalla(true);
       return {
         state: { data: data, tab: "favoritos", vista: null },
         toast: data.gustan.length
