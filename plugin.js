@@ -2,6 +2,21 @@
 // XJING — X (Twitter) dentro de Kino · por Susejing
 // v0.2.1 «EL INICIO VIVO + EL TRUCO DE GALLERY»
 //
+// Cambios 0.4.6 (teléfono, 0.4.5: «solo carga el inicio; las demás pestañas
+// no hacen nada», con «tab → …» en el Registro y ni un solo fallo):
+//   · CAUSA RAÍZ: cada respuesta de evento metía la DESPENSA ENTERA en el
+//     parche de estado de Kino, que tiene un tope de 64 KB (KinoScreenAnswer
+//     .state, kino.d.ts). Con la despensa gorda Kino DESCARTABA el parche en
+//     silencio: el estado quedaba igual y screen volvía a pintar INICIO
+//     siempre. El Inicio se veía porque screen ya lee el almacenamiento
+//     (lección 0.4.4); el tab viajaba en el mismo parche caído.
+//   · La despensa ya NO viaja en ningún parche: cada evento la guarda con
+//     guardarPantalla() y screen la lee del teléfono. Los parches quedan en
+//     bytes (tab, vista).
+//   · El aviso «lo último guardado» vive ahora en la despensa guardada.
+//   · Canario: si un parche supera 60 KB, el Registro lo grita
+//     («parche grande») en vez de Kino callarlo.
+//
 // Cambios 0.2.1 (el teléfono: pantalla abierta y Fotos OK, pero el Inicio
 // quedaba en blanco con solo el botón Recargar):
 //   · CAUSA RAÍZ del Inicio vacío: los items de los rieles son KinoItem y
@@ -1656,6 +1671,7 @@ function guardarPantalla(data) {
       fotos: (data.fotos || []).slice(0, 120),
       likesSinId: data.likesSinId === true,
       gustanCargado: data.gustanCargado === true,
+      delRecuerdo: data.delRecuerdo === true,
       at: Date.now()
     };
     kino.storage.set(PANTALLA_KEY, JSON.stringify(chico));
@@ -1955,11 +1971,11 @@ async function eventoReal(ev) {
   if (e.name === "tab") {
     var v = e.value === "fotos" ? "fotos" : e.value === "favoritos" ? "favoritos" : e.value === "cuenta" ? "cuenta" : "inicio";
     kino.log("tab →", v);
+    // (0.4.6) El parche de Kino tiene un tope de 64 KB (kino.d.ts): con la
+    // despensa dentro, Kino lo DESCARTABA en silencio y screen volvía a
+    // pintar INICIO siempre («solo carga el inicio»). La despensa ya no
+    // viaja: screen la lee del almacenamiento (lección 0.4.4).
     var state = { tab: v, vista: null };
-    if (!(e.state && e.state.data)) {
-      var recuerdoTab = leerPantalla();
-      state.data = recuerdoTab || pantallaVacia();
-    }
     // (0.4.5) El cambio de pestaña pinta AL INSTANTE: cargar los Me gusta
     // aquí metía una caminata de red (hasta ~27 s con X lenta y la API de
     // Me gusta sellada) ANTES de pintar: «le doy y no pasa nada». Los Me
@@ -1974,16 +1990,19 @@ async function eventoReal(ev) {
       // (30 s propios), en la pestaña Favoritos y en el trabajo de fondo.
       var recuerdo = leerPantalla();
       if (recuerdo) {
+        // (0.4.6) el aviso «lo último guardado» vive en la despensa del
+        // teléfono, no en el parche (tope de 64 KB).
         recuerdo.delRecuerdo = true;
-        return { state: { data: recuerdo, vista: null } };
+        guardarPantalla(recuerdo);
       }
-      return { state: { data: pantallaVacia(), vista: null } };
+      return { state: { vista: null } };
     }
     try {
-      return { state: { data: await cargarPantalla(), vista: null } };
+      await cargarPantalla(); // guardarPantalla ya dejó la despensa en el teléfono
+      return { state: { vista: null } };
     } catch (err) {
       return {
-        state: { data: pantallaVacia() },
+        state: { vista: null },
         toast: { text: "No se pudo cargar X. Revisa la conexión y vuelve a intentar.", role: "error" }
       };
     }
@@ -1992,15 +2011,17 @@ async function eventoReal(ev) {
     try { await descubrirIds(); } catch (err) { /* el resultado manda */ }
     try { kino.storage.remove(LIKES_BREAK_KEY); } catch (err2) { /* igual sirve */ }
     try {
-      var data = await cargarPantalla(true, e.state && e.state.data);
+      // (0.4.6) la «previa» viene del almacenamiento (el estado ya no lleva
+      // la despensa): reusar inicio/guardados evita re-caminarlos.
+      var data = await cargarPantalla(true, (e.state && e.state.data) || leerPantalla());
       return {
-        state: { data: data, tab: "favoritos", vista: null },
+        state: { tab: "favoritos", vista: null },
         toast: data.gustan.length
           ? { text: "Me gusta listo.", role: "success" }
           : { text: "X no dio el identificador; reintenta más tarde.", role: "warning" }
       };
     } catch (err) {
-      return { state: { data: (e.state && e.state.data) || pantallaVacia(), diagEvento: String((err && err.message) || err).slice(0, 200) } };
+      return { state: { diagEvento: String((err && err.message) || err).slice(0, 200) } };
     }
   }
   if (e.name === "gustanVentana" || e.name === "buscarVentana") {
@@ -2017,7 +2038,7 @@ async function eventoReal(ev) {
       if (!handleV) handleV = cuentaGuardada();
     }
     if (!conSesion()) {
-      return { state: { data: dV, vista: null, tab: tabV }, toast: { text: "Primero inicia sesión en Ajustes ▸ Xjing.", role: "error" } };
+      return { state: { vista: null, tab: tabV }, toast: { text: "Primero inicia sesión en Ajustes ▸ Xjing.", role: "error" } };
     }
     var opcionesV = porBusqueda ? {
         url: X + "/explore",
@@ -2046,7 +2067,7 @@ async function eventoReal(ev) {
       kino.log("ventana: abrir falló", codeV || String((errV && errV.message) || errV).slice(0, 80));
       if (codeV === "busy" || codeV === "unavailable") {
         return {
-          state: { data: dV, vista: null, tab: tabV },
+          state: { vista: null, tab: tabV },
           toast: { text: codeV === "busy" ? "Ya hay una ventana de X abierta: ciérrala y vuelve a intentar." : "Este aparato no pudo abrir la ventana de X.", role: "error" }
         };
       }
@@ -2058,18 +2079,18 @@ async function eventoReal(ev) {
       } catch (errV2) {
         kino.log("ventana: reabrir falló", errV2 && errV2.code);
         return {
-          state: { data: dV, vista: null, tab: tabV },
+          state: { vista: null, tab: tabV },
           toast: { text: "No se pudo abrir la ventana de X" + (codeV ? " (" + codeV + ")" : "") + ". Cierra Xjing por completo, ábrelo de nuevo y reintenta.", role: "error" }
         };
       }
     }
     if (!resV || resV.status !== "done" || !resV.html) {
       kino.log("ventana: estado", resV && resV.status);
-      return { state: { data: dV, vista: null, tab: tabV }, toast: { text: "La ventana se cerró sin traer la página." } };
+      return { state: { vista: null, tab: tabV }, toast: { text: "La ventana se cerró sin traer la página." } };
     }
     var urlV = resV.finalUrl ? String(resV.finalUrl).split("?")[0].split("#")[0] : "";
     if (/i\/flow\/login/.test(urlV)) {
-      return { state: { data: dV, vista: null, tab: tabV }, toast: { text: "La ventana llegó sin tu sesión: toca «Iniciar sesión» dentro de la ventana, entra a TU cuenta, ve a tus Me gusta y toca Listo.", role: "warning" } };
+      return { state: { vista: null, tab: tabV }, toast: { text: "La ventana llegó sin tu sesión: toca «Iniciar sesión» dentro de la ventana, entra a TU cuenta, ve a tus Me gusta y toca Listo.", role: "warning" } };
     }
     var estadoV = estadoInicialDe(resV.html);
     var leidosV = estadoV ? itemsDeEstado(estadoV) : { items: [] };
@@ -2078,7 +2099,7 @@ async function eventoReal(ev) {
       dV.busqueda = vids;
       guardarPantalla(dV);
       return {
-        state: { data: dV, vista: null, tab: "inicio" },
+        state: { vista: null, tab: "inicio" },
         toast: vids.length
           ? { text: vids.length + " vídeos de tu búsqueda.", role: "success" }
           : { text: "La página no traía vídeos: espera a que se vean dentro de la ventana y toca Listo." }
@@ -2086,7 +2107,7 @@ async function eventoReal(ev) {
     }
     if (!vids.length) {
       // La página no trajo nada: se conserva el Me gusta que ya había.
-      return { state: { data: dV, vista: null, tab: "favoritos" }, toast: { text: "La página no traía vídeos: espera a que se vean dentro de la ventana y toca Listo." } };
+      return { state: { vista: null, tab: "favoritos" }, toast: { text: "La página no traía vídeos: espera a que se vean dentro de la ventana y toca Listo." } };
     }
     // El finalUrl de unos Me gusta vistos DENTRO de la sesión es la prueba
     // más firme de quién es la persona: se corrige aquí mismo (0.4.2 guardó
@@ -2100,7 +2121,7 @@ async function eventoReal(ev) {
     dV.gustanCargado = true;
     dV.likesSinId = false;
     guardarPantalla(dV);
-    return { state: { data: dV, vista: null, tab: "favoritos" }, toast: { text: vids.length + " vídeos traídos de tus Me gusta.", role: "success" } };
+    return { state: { vista: null, tab: "favoritos" }, toast: { text: vids.length + " vídeos traídos de tus Me gusta.", role: "success" } };
   }
   if (e.name === "confirmarCuenta") {
     var dC = (e.state && e.state.data) || leerPantalla() || pantallaVacia();
@@ -2121,12 +2142,12 @@ async function eventoReal(ev) {
         });
         var urlC = resC && resC.status === "done" && resC.finalUrl ? String(resC.finalUrl).split("?")[0].split("#")[0] : "";
         if (/i\/flow\/login/.test(urlC)) {
-          return { state: { data: dC, vista: null, tab: "cuenta" }, toast: { text: "La ventana llegó sin tu sesión: toca «Iniciar sesión» dentro de la ventana, entra a TU cuenta y vuelve a intentar.", role: "warning" } };
+          return { state: { vista: null, tab: "cuenta" }, toast: { text: "La ventana llegó sin tu sesión: toca «Iniciar sesión» dentro de la ventana, entra a TU cuenta y vuelve a intentar.", role: "warning" } };
         }
         var mC = /x\.com\/(?:i\/u\/\d+\/)?@?([A-Za-z0-9_]{1,15})\/likes\/?$/.exec(urlC);
         if (mC && mC[1]) realC = mC[1];
         else if (urlC) {
-          return { state: { data: dC, vista: null, tab: "cuenta" }, toast: { text: "Lo que quedó abierto en la ventana no eran tus Me gusta: llega hasta TUS Me gusta (tu foto ▸ Perfil ▸ Me gusta), toca Listo y se corrige.", role: "warning" } };
+          return { state: { vista: null, tab: "cuenta" }, toast: { text: "Lo que quedó abierto en la ventana no eran tus Me gusta: llega hasta TUS Me gusta (tu foto ▸ Perfil ▸ Me gusta), toca Listo y se corrige.", role: "warning" } };
         }
       } catch (errW) {
         kino.log("confirmar: ventana falló", errW && errW.code);
@@ -2137,9 +2158,9 @@ async function eventoReal(ev) {
       recordarCuenta(realC);
       dC.cuenta = realC;
       guardarPantalla(dC);
-      return { state: { data: dC, vista: null, tab: "cuenta" }, toast: { text: "Tu cuenta es @" + realC + ".", role: "success" } };
+      return { state: { vista: null, tab: "cuenta" }, toast: { text: "Tu cuenta es @" + realC + ".", role: "success" } };
     }
-    return { state: { data: dC, vista: null, tab: "cuenta" }, toast: { text: "X no confirmó la cuenta ahora; inténtalo más tarde.", role: "warning" } };
+    return { state: { vista: null, tab: "cuenta" }, toast: { text: "X no confirmó la cuenta ahora; inténtalo más tarde.", role: "warning" } };
   }
   if (e.name === "openFoto") {
     var ix = parseInt(e.arg, 10);
@@ -2148,7 +2169,7 @@ async function eventoReal(ev) {
   }
   if (e.name === "cerrarFoto") return { state: { vista: null } };
   if (e.name === "fotoNext" || e.name === "fotoPrev") {
-    var d = (e.state && e.state.data) || null;
+    var d = (e.state && e.state.data) || leerPantalla() || pantallaVacia();
     var n = d && d.fotos ? d.fotos.length : 0;
     if (!n) return null;
     var actual = typeof e.state.vista === "number" ? e.state.vista : 0;
@@ -2198,20 +2219,22 @@ async function eventoReal(ev) {
         try { kino.storage.set(CURSOR_BM_KEY, cursorB || ""); } catch (eSB) { /* sin cursor igual sigue */ }
         if (!cursorB) break;
       }
-      var dataF = (e.state && e.state.data) || pantallaVacia();
+      var dataF = (e.state && e.state.data) || leerPantalla() || pantallaVacia();
       dataF.fotos = fotosDelCatalogo(120);
+      // (0.4.6) la despensa viaja por el ALMACENAMIENTO, no por el parche.
+      guardarPantalla(dataF);
       var ganadas = fotosDelCatalogo(2000).length - antesF;
       if (delInicio < 0) delInicio = 0;
       if (delInicio > ganadas) delInicio = ganadas;
       kino.log("masFotos", ganadas + " nuevas (inicio " + delInicio + ", guardados " + (ganadas - delInicio) + ")");
       return {
-        state: { data: dataF, tab: "fotos", vista: null },
+        state: { tab: "fotos", vista: null },
         toast: { text: ganadas > 0 ? ganadas + " fotos nuevas (Inicio " + delInicio + " · Guardados " + (ganadas - delInicio) + ")." : "X no trajo fotos nuevas ahora; más tarde camina más hondo." }
       };
     } catch (errF) {
       kino.log("masFotos: fallo", errF && errF.code);
       return {
-        state: { data: (e.state && e.state.data) || pantallaVacia(), tab: "fotos", vista: null },
+        state: { tab: "fotos", vista: null },
         toast: { text: "No se pudo traer más fotos ahora.", role: "error" }
       };
     }
@@ -2220,7 +2243,7 @@ async function eventoReal(ev) {
     kino.storage.remove(MEDIA_KEY);
     kino.storage.remove(CATALOG_KEY);
     kino.storage.remove(PANTALLA_KEY);
-    return { state: { data: pantallaVacia(), vista: null }, toast: { text: "Caché y catálogo vaciados." } };
+    return { state: { vista: null }, toast: { text: "Caché y catálogo vaciados." } };
   }
   if (e.name === "salir") {
     try { kino.cookies.clear(); } catch (err) { /* algunos aparatos no lo tienen */ }
@@ -2228,7 +2251,7 @@ async function eventoReal(ev) {
     kino.storage.remove(MEDIA_KEY);
     kino.storage.remove(CATALOG_KEY);
     kino.storage.remove(PANTALLA_KEY);
-    return { state: { data: pantallaVacia(), tab: "cuenta", vista: null }, toast: { text: "Sesión de X cerrada en este plugin." } };
+    return { state: { tab: "cuenta", vista: null }, toast: { text: "Sesión de X cerrada en este plugin." } };
   }
   return null;
 }
@@ -2258,10 +2281,17 @@ export function screen(ctx) {
 
 export async function screenEvent(ev) {
   try {
-    return await eventoReal(ev);
+    var ans = await eventoReal(ev);
+    // (0.4.6) Canario del tope de 64 KB del parche de Kino: si un parche
+    // vuelve a engordar, el Registro lo grita en vez de Kino callarlo.
+    try {
+      var bytes = ans && ans.state ? JSON.stringify(ans.state).length : 0;
+      if (bytes > 60000) kino.log("parche grande", (ev && ev.name) || "?", String(bytes));
+    } catch (eL) { /* solo diagnóstico */ }
+    return ans;
   } catch (e) {
     kino.log("evento falló", (ev && ev.name) || "?", String((e && e.message) || e).slice(0, 120));
-    return { state: { data: pantallaVacia(), diagEvento: String((e && e.message) || e).slice(0, 200) } };
+    return { state: { diagEvento: String((e && e.message) || e).slice(0, 200) } };
   }
 }
 
