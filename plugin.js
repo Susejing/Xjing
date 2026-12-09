@@ -104,6 +104,8 @@ const ACCOUNT_KEY = "xjing:cuenta:v1";
 const LIKES_BREAK_KEY = "xjing:likes:pausa:v1";
 const USER_KEY = "xjing:usuario:v1";
 const PANTALLA_KEY = "xjing:pantalla:v1";
+const CURSOR_HOME_KEY = "xjing:cursor:home:v1";
+const CURSOR_BM_KEY = "xjing:cursor:bm:v1";
 
 const MEDIA_MAX = 200;
 const MEDIA_MAX_CHARS = 150000;
@@ -1845,7 +1847,7 @@ function pestañaCuenta(d) {
     kids.push({ type: "Text", text: "Sesión puesta · cuenta por confirmar", style: "h4" });
     kids.push({
       type: "Text",
-      text: "Xjing tiene tu sesión, pero X no confirmó todavía QUIÉN eres: el nombre que antes aparecía aquí era el último autor de tus vídeos, no tu cuenta. Toca el botón para confirmarla.",
+      text: "Xjing tiene tu sesión, pero X no confirmó todavía QUIÉN eres: el nombre que antes aparecía aquí era el último autor de tus vídeos, no tu cuenta. Toca el botón: si X no responde, se abre una ventana para que vayas a tu foto ▸ Perfil y toques Listo.",
       style: "caption"
     });
     kids.push({ type: "TextButton", key: "confirmarCuentaBtn", labelText: "Confirmar mi cuenta", icon: "verified", onPressed: { event: "confirmarCuenta", timeoutMs: 30000 } });
@@ -2005,9 +2007,7 @@ async function eventoReal(ev) {
     if (!conSesion()) {
       return { state: { data: dV, vista: null, tab: tabV }, toast: { text: "Primero inicia sesión en Ajustes ▸ Xjing.", role: "error" } };
     }
-    var resV;
-    try {
-      resV = await abrirVentana(porBusqueda ? {
+    var opcionesV = porBusqueda ? {
         url: X + "/explore",
         title: "Busca en X (puedes filtrar por vídeos); toca Listo cuando se vean",
         collect: { html: true, finalUrl: true },
@@ -2025,15 +2025,34 @@ async function eventoReal(ev) {
         collect: { html: true, finalUrl: true },
         userAgent: "browser",
         timeoutMs: 600000
-      });
+      };
+    var resV;
+    try {
+      resV = await abrirVentana(opcionesV);
     } catch (errV) {
       var codeV = errV && errV.code ? errV.code : "";
-      return {
-        state: { data: dV, vista: null, tab: tabV },
-        toast: { text: codeV === "busy" ? "Ya hay una ventana de X abierta: ciérrala y vuelve a intentar." : "No se pudo abrir la ventana de X.", role: "error" }
-      };
+      kino.log("ventana: abrir falló", codeV || String((errV && errV.message) || errV).slice(0, 80));
+      if (codeV === "busy" || codeV === "unavailable") {
+        return {
+          state: { data: dV, vista: null, tab: tabV },
+          toast: { text: codeV === "busy" ? "Ya hay una ventana de X abierta: ciérrala y vuelve a intentar." : "Este aparato no pudo abrir la ventana de X.", role: "error" }
+        };
+      }
+      // Un reintento inmediato: la primera apertura del día a veces falla sola
+      // y a la segunda entra (0.4.1 en el teléfono: «No se pudo abrir la
+      // ventana de X» sin detalle ni segunda chance).
+      try {
+        resV = await abrirVentana(opcionesV);
+      } catch (errV2) {
+        kino.log("ventana: reabrir falló", errV2 && errV2.code);
+        return {
+          state: { data: dV, vista: null, tab: tabV },
+          toast: { text: "No se pudo abrir la ventana de X" + (codeV ? " (" + codeV + ")" : "") + ". Cierra Xjing por completo, ábrelo de nuevo y reintenta.", role: "error" }
+        };
+      }
     }
     if (!resV || resV.status !== "done" || !resV.html) {
+      kino.log("ventana: estado", resV && resV.status);
       return { state: { data: dV, vista: null, tab: tabV }, toast: { text: "La ventana se cerró sin traer la página." } };
     }
     var estadoV = estadoInicialDe(resV.html);
@@ -2062,9 +2081,28 @@ async function eventoReal(ev) {
   if (e.name === "confirmarCuenta") {
     var dC = (e.state && e.state.data) || leerPantalla() || pantallaVacia();
     var realC = "";
-    try { realC = await quienSoy(null, 8000) || ""; } catch (errC) { realC = ""; }
+    try { realC = await quienSoy(null, 8000) || ""; } catch (errC) { realC = ""; kino.log("confirmar: verify falló", errC && errC.code); }
     if (!realC) realC = cuentaGuardada();
+    // Respaldo por la ventana: verify_credentials también acabó sellado para
+    // apps (0.4.1 en el teléfono: «X no confirmó la cuenta ahora»). La
+    // persona navega a SU perfil y el finalUrl de la página dice el @handle.
+    if (!realC && conSesion()) {
+      try {
+        var resC = await abrirVentana({
+          url: X + "/home",
+          title: "Toca tu foto (arriba a la izquierda) ▸ Perfil; cuando veas tu perfil, toca Listo",
+          collect: { html: true, finalUrl: true },
+          userAgent: "browser",
+          timeoutMs: 600000
+        });
+        if (resC && resC.status === "done" && resC.finalUrl) {
+          var mC = /x\.com\/(?:i\/u\/\d+\/)?@?([A-Za-z0-9_]{1,15})\/?$/.exec(String(resC.finalUrl).split("?")[0].split("#")[0]);
+          if (mC && mC[1] && !/^(home|i|settings|explore|search|notifications|messages|compose|intent|hashtag)$/.test(mC[1])) realC = mC[1];
+        }
+      } catch (errW) { kino.log("confirmar: ventana falló", errW && errW.code); }
+    }
     if (realC) {
+      recordarCuenta(realC);
       dC.cuenta = realC;
       guardarPantalla(dC);
       return { state: { data: dC, vista: null, tab: "cuenta" }, toast: { text: "Tu cuenta es @" + realC + ".", role: "success" } };
@@ -2089,33 +2127,57 @@ async function eventoReal(ev) {
   if (e.name === "masFotos") {
     try {
       var antesF = fotosDelCatalogo(2000).length;
-      var cursorF = null;
-      var cursorB = null;
-      // Camina el Inicio (hasta 3 páginas) y después los Elementos guardados
-      // (hasta 2): las fotos de verdad viven en lo guardado, y el Inicio de
-      // hoy a veces trae puro vídeo. Máximo 10 fotos nuevas por prensa.
-      for (var vf = 0; vf < 3 && fotosDelCatalogo(2000).length - antesF < 10; vf++) {
-        var pagF = await paginaInicio(cursorF, { count: 40, timeoutMs: 9000 });
+      // Los cursores del día se REUSAN: recomenzar siempre por la primera
+      // página relee fotos ya guardadas y la prensa apenas rinde (lección
+      // 0.4.1 en el teléfono: «1 fotos nuevas» con el Inicio ya caminado).
+      var cursorF = kino.storage.get(CURSOR_HOME_KEY) || null;
+      var cursorB = kino.storage.get(CURSOR_BM_KEY) || null;
+      // Camina el Inicio (hasta 4 páginas) y después los Elementos guardados
+      // (hasta 4): las fotos de verdad viven en lo guardado. Máximo 12 fotos
+      // nuevas por prensa. Una página sin nuevas NO corta la caminata.
+      for (var vf = 0; vf < 4 && fotosDelCatalogo(2000).length - antesF < 12; vf++) {
+        var pagF = null;
+        try { pagF = await paginaInicio(cursorF, { count: 40, timeoutMs: 9000 }); } catch (errHF) {
+          kino.log("masFotos: home", errHF && errHF.code);
+        }
+        if (!pagF && cursorF) {
+          cursorF = null;
+          try { pagF = await paginaInicio(null, { count: 40, timeoutMs: 9000 }); } catch (errHF2) { kino.log("masFotos: home 1a", errHF2 && errHF2.code); }
+        }
         if (!pagF) break;
         var leidaF = paginaAItems(pagF, "HomeTimeline");
         cursorF = leidaF.next || null;
+        try { kino.storage.set(CURSOR_HOME_KEY, cursorF || ""); } catch (eSF) { /* sin cursor igual sigue */ }
         if (!cursorF) break;
       }
-      for (var vb = 0; vb < 2 && fotosDelCatalogo(2000).length - antesF < 10; vb++) {
-        var pagB = await paginaGuardados(cursorB, { count: 40, timeoutMs: 9000 });
+      var delInicio = fotosDelCatalogo(2000).length - antesF;
+      for (var vb = 0; vb < 4 && fotosDelCatalogo(2000).length - antesF < 12; vb++) {
+        var pagB = null;
+        try { pagB = await paginaGuardados(cursorB, { count: 40, timeoutMs: 9000 }); } catch (errPB) {
+          kino.log("masFotos: guardados", errPB && errPB.code);
+        }
+        if (!pagB && cursorB) {
+          cursorB = null;
+          try { pagB = await paginaGuardados(null, { count: 40, timeoutMs: 9000 }); } catch (errPB2) { kino.log("masFotos: guardados 1a", errPB2 && errPB2.code); }
+        }
         if (!pagB) break;
         var leidaB = paginaAItems(pagB, "Bookmarks");
         cursorB = leidaB.next || null;
+        try { kino.storage.set(CURSOR_BM_KEY, cursorB || ""); } catch (eSB) { /* sin cursor igual sigue */ }
         if (!cursorB) break;
       }
       var dataF = (e.state && e.state.data) || pantallaVacia();
       dataF.fotos = fotosDelCatalogo(120);
       var ganadas = fotosDelCatalogo(2000).length - antesF;
+      if (delInicio < 0) delInicio = 0;
+      if (delInicio > ganadas) delInicio = ganadas;
+      kino.log("masFotos", ganadas + " nuevas (inicio " + delInicio + ", guardados " + (ganadas - delInicio) + ")");
       return {
         state: { data: dataF, tab: "fotos", vista: null },
-        toast: { text: ganadas > 0 ? ganadas + " fotos nuevas." : "X no trajo fotos nuevas ahora." }
+        toast: { text: ganadas > 0 ? ganadas + " fotos nuevas (Inicio " + delInicio + " · Guardados " + (ganadas - delInicio) + ")." : "X no trajo fotos nuevas ahora; más tarde camina más hondo." }
       };
     } catch (errF) {
+      kino.log("masFotos: fallo", errF && errF.code);
       return {
         state: { data: (e.state && e.state.data) || pantallaVacia(), tab: "fotos", vista: null },
         toast: { text: "No se pudo traer más fotos ahora.", role: "error" }
