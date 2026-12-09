@@ -1901,19 +1901,26 @@ function pestañaInicio(d) {
 
 function pantallaReal(ctx) {
   var s = (ctx && ctx.state) || {};
-  var d = s.data;
+  // La despensa ES el arranque: tras una actualización Kino abre la pantalla
+  // con state vacío y pintar 3 esqueletos eternos era un callejón sin salida
+  // (0.4.3 en el teléfono: «cargando» sin un solo botón). Se sirve el
+  // recuerdo y, si no hay, la pantalla vacía CON sus botones para arrancar.
+  var d = s.data || leerPantalla() || pantallaVacia();
+  if (!d.fotos) d.fotos = [];
+  if (!d.inicio) d.inicio = [];
+  if (!d.guardados) d.guardados = [];
+  if (!d.gustan) d.gustan = [];
+  if (!d.diag) d.diag = [];
   var tab = s.tab === "fotos" ? "fotos" : s.tab === "favoritos" ? "favoritos" : s.tab === "cuenta" ? "cuenta" : "inicio";
 
   // Visor de foto activo: su propio Scaffold con AppBar (truco de Gallery).
-  if (tab === "fotos" && d && d.fotos.length && typeof s.vista === "number") return pantallaFoto(s, d);
+  if (tab === "fotos" && d.fotos.length && typeof s.vista === "number") return pantallaFoto(s, d);
 
   var cuerpo = [];
   if (s.diagEvento) {
     cuerpo.push({ type: "Text", text: "Diagnóstico: " + String(s.diagEvento).slice(0, 200), style: "caption" });
   }
-  if (!d) {
-    for (var sk = 0; sk < 3; sk++) cuerpo.push({ type: "Skeleton", shape: "block", lines: 2 });
-  } else if (tab === "fotos") {
+  if (tab === "fotos") {
     cuerpo = cuerpo.concat(pestañaFotos(d));
   } else if (tab === "favoritos") {
     cuerpo = cuerpo.concat(pestañaFavoritos(d));
