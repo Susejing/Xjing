@@ -17,6 +17,21 @@
 //   · Canario: si un parche supera 60 KB, el Registro lo grita
 //     («parche grande») en vez de Kino callarlo.
 //
+// Cambios 0.4.7 (captura 13:06, 0.4.6: las pestañas ya pintan y todo
+// funciona, pero «No es mi cuenta: corregir» re-sellaba el @ajeno y
+// Favoritos abría los Me gusta DE ESA cuenta):
+//   · LA FÁBRICA DEL @AJENO cerrada: settingsStatus ya no guarda como
+//     cuenta al último autor del catálogo cuando verify_credentials no
+//     contesta (eso re-envenenaba @forcea9999 a cada rato, con contenido
+//     propio en Inicio y Fotos). Sin confirmación: «Sesión puesta · cuenta
+//     por confirmar».
+//   · confirmarCuenta ya JAMÁS re-confirma la cuenta guardada cuando no
+//     logra verificar; y si no hay confirmación, la cuenta guardada se
+//     QUITA (la persona acaba de afirmar que no es la suya).
+//   · gustanVentana ya NUNCA abre los Me gusta de la cuenta guardada: si X
+//     no dice quién es la persona, la ventana abre X normal y ella navega
+//     a SUS Me gusta (foto ▸ Perfil ▸ Me gusta).
+//
 // Cambios 0.2.1 (el teléfono: pantalla abierta y Fotos OK, pero el Inicio
 // quedaba en blanco con solo el botón Recargar):
 //   · CAUSA RAÍZ del Inicio vacío: los items de los rieles son KinoItem y
@@ -1287,12 +1302,15 @@ export async function settingsStatus() {
     }
     handle = "";
   }
-  if (!handle) handle = handleDelCatalogo();
   if (handle) {
     recordarCuenta(handle);
     return { estado: "Conectado como @" + handle, hide: ["link", "ayuda"] };
   }
-  return { estado: "Sesión puesta", hide: ["link", "ayuda"] };
+  // (0.4.7) NUNCA sustituir con el último autor del catálogo ni guardarlo
+  // como cuenta: esa fábrica mantenía el @ajeno de 0.4.2 («Conectado como
+  // @forcea9999» con contenido propio en Inicio y Fotos). Sin confirmación,
+  // la verdad: la sesión está puesta y la cuenta aún por confirmar.
+  return { estado: "Sesión puesta · cuenta por confirmar", hide: ["link", "ayuda"] };
 }
 
 export async function action(clave) {
@@ -2035,7 +2053,9 @@ async function eventoReal(ev) {
     var handleV = "";
     if (!porBusqueda) {
       try { handleV = await quienSoy(null, 6000) || ""; } catch (errQ) { handleV = ""; }
-      if (!handleV) handleV = cuentaGuardada();
+      // (0.4.7) sin respaldo en la cuenta GUARDADA: estaba envenenada (0.4.2)
+      // y la ventana abría los Me gusta de un @ajeno. Si X no dice quién es
+      // la persona, la ventana abre X normal y ella navega a SUS Me gusta.
     }
     if (!conSesion()) {
       return { state: { vista: null, tab: tabV }, toast: { text: "Primero inicia sesión en Ajustes ▸ Xjing.", role: "error" } };
@@ -2151,7 +2171,9 @@ async function eventoReal(ev) {
         }
       } catch (errW) {
         kino.log("confirmar: ventana falló", errW && errW.code);
-        if (!realC) realC = cuentaGuardada();
+        // (0.4.7) JAMÁS re-confirmar la cuenta guardada aquí: era el camino
+        // por el que el @ajeno se volvía a sellar solo («al darle en No es
+        // mi cuenta, marca esa por default»).
       }
     }
     if (realC) {
@@ -2160,7 +2182,12 @@ async function eventoReal(ev) {
       guardarPantalla(dC);
       return { state: { vista: null, tab: "cuenta" }, toast: { text: "Tu cuenta es @" + realC + ".", role: "success" } };
     }
-    return { state: { vista: null, tab: "cuenta" }, toast: { text: "X no confirmó la cuenta ahora; inténtalo más tarde.", role: "warning" } };
+    // (0.4.7) la persona acaba de afirmar que la cuenta guardada NO es la
+    // suya: se la quitamos en vez de servirle el mismo @ajeno de nuevo.
+    kino.storage.remove(ACCOUNT_KEY);
+    dC.cuenta = "";
+    guardarPantalla(dC);
+    return { state: { vista: null, tab: "cuenta" }, toast: { text: "No pude confirmar tu cuenta ahora: quité la que estaba guardada. Toca «Confirmar mi cuenta» y llega hasta TUS Me gusta en la ventana.", role: "warning" } };
   }
   if (e.name === "openFoto") {
     var ix = parseInt(e.arg, 10);
