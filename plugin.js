@@ -32,6 +32,16 @@
 //     no dice quién es la persona, la ventana abre X normal y ella navega
 //     a SUS Me gusta (foto ▸ Perfil ▸ Me gusta).
 //
+// Cambios 0.4.8 (capturas 13:17/13:19, 0.4.7: el @ajeno ya se quita bien,
+// pero «Confirmar mi cuenta» y «Traer Me gusta por la ventana» morían con
+// «No se pudo abrir la ventana de X (bad_args)» ANTES de abrirse):
+//   · CAUSA RAÍZ: Kino rechaza la ventana con "bad_args" si su título pasa
+//     de 60 caracteres (kino.d.ts, KinoVisualBrowserOptions.title). Los
+//     títulos de estas dos ventanas medían 65-71: por eso jamás se abrían
+//     (y el login, con título corto, siempre abrió).
+//   · Títulos acortados a ≤60 y abrirVentana ahora recorta y avisa en el
+//     Registro («ventana: título recortado») si alguno volviera a crecer.
+//
 // Cambios 0.2.1 (el teléfono: pantalla abierta y Fotos OK, pero el Inicio
 // quedaba en blanco con solo el botón Recargar):
 //   · CAUSA RAÍZ del Inicio vacío: los items de los rieles son KinoItem y
@@ -1098,7 +1108,15 @@ function abrirVentana(opciones) {
       userMessage: "Este Kino no puede abrir la ventana de X. Usa Recargar y los botones de siempre."
     });
   }
-  return navegador.open(opciones);
+  var op = opciones || {};
+  // (0.4.8) Kino rechaza la ventana con "bad_args" si el título pasa de 60
+  // caracteres (kino.d.ts, KinoVisualBrowserOptions.title): se recorta y
+  // queda avisado en el Registro en vez de morir a ciegas.
+  if (op.title && op.title.length > 60) {
+    kino.log("ventana: título recortado", String(op.title.length));
+    op.title = op.title.slice(0, 60);
+  }
+  return navegador.open(op);
 }
 
 // ---------------------------------------------------------------------------
@@ -2062,7 +2080,7 @@ async function eventoReal(ev) {
     }
     var opcionesV = porBusqueda ? {
         url: X + "/explore",
-        title: "Busca en X (puedes filtrar por vídeos); toca Listo cuando se vean",
+        title: "Busca en X vídeos; toca Listo cuando se vean",
         collect: { html: true, finalUrl: true },
         userAgent: "browser",
         timeoutMs: 600000
@@ -2074,7 +2092,7 @@ async function eventoReal(ev) {
         timeoutMs: 600000
       } : {
         url: X + "/",
-        title: "Ve a tus Me gusta (tu foto ▸ Perfil ▸ Me gusta); al verlos, toca Listo",
+        title: "Ve a TUS Me gusta: foto ▸ Perfil ▸ Me gusta; luego Listo",
         collect: { html: true, finalUrl: true },
         userAgent: "browser",
         timeoutMs: 600000
@@ -2155,7 +2173,7 @@ async function eventoReal(ev) {
       try {
         var resC = await abrirVentana({
           url: X + "/home",
-          title: "Toca tu foto ▸ Perfil ▸ Me gusta; cuando veas TUS Me gusta, toca Listo",
+          title: "Llega a TUS Me gusta: foto ▸ Perfil ▸ Me gusta; luego Listo",
           collect: { html: true, finalUrl: true },
           userAgent: "browser",
           timeoutMs: 600000
