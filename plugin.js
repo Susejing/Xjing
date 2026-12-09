@@ -597,7 +597,7 @@ function idPropio() {
 async function idPropioSeguro() {
   var id = idPropio();
   if (id) return id;
-  var handle = cuentaGuardada() || handleDelCatalogo();
+  var handle = cuentaGuardada();
   if (!handle) return "";
   try {
     var url = consultaLinea("UserByScreenName", { screen_name: handle }, SEMILLA_USER);
@@ -1662,7 +1662,7 @@ function guardarPantalla(data) {
 
 async function cargarPantalla(conGustan, previa) {
   var data = {
-    cuenta: cuentaGuardada() || handleDelCatalogo(),
+    cuenta: cuentaGuardada(),
     inicio: [], guardados: [], gustan: [], fotos: [], diag: [], likesSinId: false
   };
   if (!conSesion()) {
@@ -1719,7 +1719,7 @@ async function cargarPantalla(conGustan, previa) {
 
 function pantallaVacia() {
   return {
-    cuenta: cuentaGuardada() || handleDelCatalogo(),
+    cuenta: cuentaGuardada(),
     inicio: [], guardados: [], gustan: [], fotos: fotosDelCatalogo(120), diag: [], likesSinId: !idsConsulta().Likes
   };
 }
@@ -1792,7 +1792,7 @@ function pestañaFotos(d) {
     kids.push({
       type: "emptyState",
       title: "Todavía no hay fotos",
-      text: "Abre el Inicio del plugin: cada publicación con foto que Xjing vea entra a esta cuadrícula.",
+      text: "Toca «Traer más fotos»: Xjing camina tu Inicio y tus Elementos guardados y guarda aquí cada foto que vea.",
       icon: "bookmark"
     });
   }
@@ -1841,6 +1841,14 @@ function pestañaCuenta(d) {
       text: "Los vídeos se ven en las filas del Inicio de Kino o en las pestañas de esta pantalla; desde el reproductor puedes DESCARGAR el vídeo al aparato. Las fotos viven en la pestaña Fotos.",
       style: "caption"
     });
+  } else if (conSesion()) {
+    kids.push({ type: "Text", text: "Sesión puesta · cuenta por confirmar", style: "h4" });
+    kids.push({
+      type: "Text",
+      text: "Xjing tiene tu sesión, pero X no confirmó todavía QUIÉN eres: el nombre que antes aparecía aquí era el último autor de tus vídeos, no tu cuenta. Toca el botón para confirmarla.",
+      style: "caption"
+    });
+    kids.push({ type: "TextButton", key: "confirmarCuentaBtn", labelText: "Confirmar mi cuenta", icon: "verified", onPressed: { event: "confirmarCuenta", timeoutMs: 30000 } });
   } else {
     kids.push({
       type: "emptyState",
@@ -1985,8 +1993,16 @@ async function eventoReal(ev) {
     var porBusqueda = e.name === "buscarVentana";
     var dV = (e.state && e.state.data) || leerPantalla() || pantallaVacia();
     var tabV = porBusqueda ? "inicio" : "favoritos";
-    var handleV = dV.cuenta || cuentaGuardada() || handleDelCatalogo();
-    if (!handleV) {
+    // El @handle del catálogo es EL ÚLTIMO AUTOR de los vídeos, no la cuenta
+    // de la persona: aquí se le pregunta a X quién es (verify_credentials)
+    // y, si no responde, se usa el handle ya confirmado; si no hay ninguno,
+    // la ventana misma la lleva a sus Me gusta.
+    var handleV = "";
+    if (!porBusqueda) {
+      try { handleV = await quienSoy(null, 6000) || ""; } catch (errQ) { handleV = ""; }
+      if (!handleV) handleV = cuentaGuardada();
+    }
+    if (!conSesion()) {
       return { state: { data: dV, vista: null, tab: tabV }, toast: { text: "Primero inicia sesión en Ajustes ▸ Xjing.", role: "error" } };
     }
     var resV;
@@ -1997,9 +2013,15 @@ async function eventoReal(ev) {
         collect: { html: true, finalUrl: true },
         userAgent: "browser",
         timeoutMs: 600000
-      } : {
+      } : handleV ? {
         url: X + "/" + handleV + "/likes",
         title: "Tus Me gusta: espera a que se vean los vídeos y toca Listo",
+        collect: { html: true, finalUrl: true },
+        userAgent: "browser",
+        timeoutMs: 600000
+      } : {
+        url: X + "/",
+        title: "Ve a tus Me gusta (tu foto ▸ Perfil ▸ Me gusta); al verlos, toca Listo",
         collect: { html: true, finalUrl: true },
         userAgent: "browser",
         timeoutMs: 600000
@@ -2037,6 +2059,18 @@ async function eventoReal(ev) {
     guardarPantalla(dV);
     return { state: { data: dV, vista: null, tab: "favoritos" }, toast: { text: vids.length + " vídeos traídos de tus Me gusta.", role: "success" } };
   }
+  if (e.name === "confirmarCuenta") {
+    var dC = (e.state && e.state.data) || leerPantalla() || pantallaVacia();
+    var realC = "";
+    try { realC = await quienSoy(null, 8000) || ""; } catch (errC) { realC = ""; }
+    if (!realC) realC = cuentaGuardada();
+    if (realC) {
+      dC.cuenta = realC;
+      guardarPantalla(dC);
+      return { state: { data: dC, vista: null, tab: "cuenta" }, toast: { text: "Tu cuenta es @" + realC + ".", role: "success" } };
+    }
+    return { state: { data: dC, vista: null, tab: "cuenta" }, toast: { text: "X no confirmó la cuenta ahora; inténtalo más tarde.", role: "warning" } };
+  }
   if (e.name === "openFoto") {
     var ix = parseInt(e.arg, 10);
     if (isNaN(ix) || ix < 0) ix = 0;
@@ -2056,12 +2090,23 @@ async function eventoReal(ev) {
     try {
       var antesF = fotosDelCatalogo(2000).length;
       var cursorF = null;
-      for (var vf = 0; vf < 3; vf++) {
+      var cursorB = null;
+      // Camina el Inicio (hasta 3 páginas) y después los Elementos guardados
+      // (hasta 2): las fotos de verdad viven en lo guardado, y el Inicio de
+      // hoy a veces trae puro vídeo. Máximo 10 fotos nuevas por prensa.
+      for (var vf = 0; vf < 3 && fotosDelCatalogo(2000).length - antesF < 10; vf++) {
         var pagF = await paginaInicio(cursorF, { count: 40, timeoutMs: 9000 });
         if (!pagF) break;
         var leidaF = paginaAItems(pagF, "HomeTimeline");
         cursorF = leidaF.next || null;
-        if (fotosDelCatalogo(2000).length - antesF >= 10 || !cursorF) break;
+        if (!cursorF) break;
+      }
+      for (var vb = 0; vb < 2 && fotosDelCatalogo(2000).length - antesF < 10; vb++) {
+        var pagB = await paginaGuardados(cursorB, { count: 40, timeoutMs: 9000 });
+        if (!pagB) break;
+        var leidaB = paginaAItems(pagB, "Bookmarks");
+        cursorB = leidaB.next || null;
+        if (!cursorB) break;
       }
       var dataF = (e.state && e.state.data) || pantallaVacia();
       dataF.fotos = fotosDelCatalogo(120);
@@ -2142,7 +2187,7 @@ export async function job(ctx) {
   var fuentes = ["HomeTimeline", "Bookmarks", "Likes"];
   var clavesJ = ["inicio", "guardados", "gustan"];
   var dataJ = {
-    cuenta: cuentaGuardada() || handleDelCatalogo(),
+    cuenta: cuentaGuardada(),
     inicio: [], guardados: [], gustan: [], fotos: fotosDelCatalogo(120),
     diag: [], likesSinId: !idsConsulta().Likes || likesEnPausa(),
     gustanCargado: colas[2].status === "fulfilled" && !!colas[2].value
