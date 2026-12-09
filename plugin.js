@@ -581,8 +581,11 @@ function paginaInicio(cursor, opciones) {
 // siempre lo manda). Se guarda al validar la sesión y, si falta, se pide UNA
 // vez con UserByScreenName y queda en storage.
 function likesEnPausa() {
+  // 24 horas (lección de twscrape: tras 3×404 X encierra la cuenta POR
+  // ENDPOINT un día entero; martillar la empeora). La salida buena para los
+  // Me gusta ya no es la API: es la ventana (evento gustanVentana).
   var t = Number(kino.storage.get(LIKES_BREAK_KEY) || 0);
-  return t > 0 && Date.now() - t < 10 * 60 * 1000;
+  return t > 0 && Date.now() - t < 24 * 60 * 60 * 1000;
 }
 function pausarLikes() {
   try { kino.storage.set(LIKES_BREAK_KEY, String(Date.now())); } catch (e) { /* sin pausa igual falla */ }
@@ -718,7 +721,10 @@ function destaparTuit(resultado) {
 function destaparRetweet(tuit) {
   var legacy = tuit && tuit.legacy;
   var anidado = legacy && legacy.retweeted_status_result && legacy.retweeted_status_result.result;
-  return anidado ? destaparTuit(anidado) : tuit;
+  if (anidado) return destaparTuit(anidado);
+  // El estado inicial de la web (la ventana) anida el RT en retweeted_status.
+  if (tuit && tuit.retweeted_status && (tuit.retweeted_status.id_str || tuit.retweeted_status.rest_id)) return tuit.retweeted_status;
+  return tuit;
 }
 
 function autorDe(tuit) {
@@ -794,8 +800,15 @@ function textoTuit(tuit) {
   return "";
 }
 
+function creadoDe(tuit) {
+  var legacy = tuit && tuit.legacy;
+  if (legacy && typeof legacy.created_at === "string" && legacy.created_at) return legacy.created_at;
+  if (tuit && typeof tuit.created_at === "string") return tuit.created_at;
+  return "";
+}
+
 function anioDe(tuit) {
-  var creado = tuit && tuit.legacy && typeof tuit.legacy.created_at === "string" ? tuit.legacy.created_at : "";
+  var creado = creadoDe(tuit);
   if (!creado) return 0;
   var t = Date.parse(creado);
 
@@ -856,10 +869,11 @@ function itemDe(tuit, media, indice, tuitId, handle) {
 
   // Extras para el catálogo y las pantallas propias: autor, fecha, ❤ y vistas.
   if (handle) item.handle = handle;
-  var creado = tuit && tuit.legacy && typeof tuit.legacy.created_at === "string" ? tuit.legacy.created_at : "";
+  var creado = creadoDe(tuit);
   var cuando = creado ? Date.parse(creado) : NaN;
   if (!isNaN(cuando)) item.posted = cuando;
-  var fav = tuit && tuit.legacy && typeof tuit.legacy.favorite_count === "number" ? tuit.legacy.favorite_count : 0;
+  var fav = tuit && tuit.legacy && typeof tuit.legacy.favorite_count === "number" ? tuit.legacy.favorite_count
+    : tuit && typeof tuit.favorite_count === "number" ? tuit.favorite_count : 0;
   if (fav) item.fav = fav;
   var visto = tuit && tuit.views && typeof tuit.views.count === "number" ? tuit.views.count : 0;
   if (visto) item.views = visto;
@@ -937,6 +951,122 @@ function soloVideos(items) {
     if (items[i] && items[i].foto !== true) out.push(items[i]);
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// LA VENTANA (0.4.0 «por la ventana»): X sella su API GraphQL (cabecera
+// x-client-transaction-id) y niega Search y Likes a las apps, pero SU PROPIA
+// WEB sigue mostrándolo todo. El navegador visual de Kino (el mismo mecanismo
+// del inicio de sesión, que ya funciona en el teléfono) abre esa web con la
+// sesión del aparato y entrega el HTML; el estado inicial de la página
+// (__INITIAL_STATE__) trae los tuits completos con sus vídeos. Ni una
+// petición GraphQL sellada: X ejecuta su propio JavaScript y genera sus
+// propios sellos. Lección de noviembre de 2026: NO martillar la API (X
+// encierra la cuenta 24 h por endpoint tras 3×404); la ventana no la toca.
+// ---------------------------------------------------------------------------
+
+// El objeto __INITIAL_STATE__ del HTML de x.com: halla la asignación (la
+// primera puede ser «void 0»), corta el literal con llaves balanceadas
+// respetando cadenas y lo parsea. Si no está, null.
+function estadoInicialDe(html) {
+  if (typeof html !== "string" || !html) return null;
+  var desde = 0;
+  while (desde < html.length) {
+    var i = html.indexOf("__INITIAL_STATE__", desde);
+    if (i < 0) return null;
+    desde = i + 17;
+    var j = html.indexOf("=", desde);
+    if (j < 0 || j - desde > 40) continue;
+    var k = j + 1;
+    while (k < html.length && /\s/.test(html.charAt(k))) k++;
+    if (html.charAt(k) !== "{") continue;
+    var prof = 0;
+    var enTexto = false;
+    var escape = false;
+    for (var f = k; f < html.length; f++) {
+      var c = html.charAt(f);
+      if (enTexto) {
+        if (escape) escape = false;
+        else if (c === "\\") escape = true;
+        else if (c === '"') enTexto = false;
+        continue;
+      }
+      if (c === '"') { enTexto = true; continue; }
+      if (c === "{") prof++;
+      else if (c === "}") {
+        prof--;
+        if (prof === 0) {
+          try { return JSON.parse(html.slice(k, f + 1)); } catch (e) { return null; }
+        }
+      }
+    }
+    return null;
+  }
+  return null;
+}
+
+// Camina el estado y junta los objetos que se parecen a un tuit (id_str +
+// medios). No importa en qué rincón los cuelgue X hoy: se tolera todo.
+function tuitsDeEstado(estado, topeVisitas) {
+  var out = [];
+  if (!estado || typeof estado !== "object") return out;
+  var pila = [estado];
+  var vistos = 0;
+  var tope = topeVisitas || 4000;
+  while (pila.length && vistos < tope) {
+    vistos++;
+    var nodo = pila.pop();
+    if (!nodo || typeof nodo !== "object") continue;
+    if (Array.isArray(nodo)) {
+      for (var a = 0; a < nodo.length; a++) {
+        if (nodo[a] && typeof nodo[a] === "object") pila.push(nodo[a]);
+      }
+      continue;
+    }
+    var id = typeof nodo.id_str === "string" && nodo.id_str ? nodo.id_str
+      : typeof nodo.rest_id === "string" ? nodo.rest_id : "";
+    if (id && mediosDe(nodo).length) out.push(nodo);
+    for (var clave in nodo) {
+      var v = nodo[clave];
+      if (v && typeof v === "object") pila.push(v);
+    }
+  }
+  return out;
+}
+
+// El estado inicial → títulos (mismo camino de siempre: itemDe + catálogo).
+function itemsDeEstado(estado) {
+  var tuits = tuitsDeEstado(estado);
+  var items = [];
+  var vistos = {};
+  var ultimoAutor = "";
+  for (var i = 0; i < tuits.length; i++) {
+    var tuit = destaparRetweet(tuits[i]);
+    var tuitId = tuit && (tuit.id_str || tuit.rest_id) || "";
+    if (!tuitId || vistos[tuitId]) continue;
+    vistos[tuitId] = true;
+    var handle = autorDe(tuit) || ultimoAutor;
+    if (handle) ultimoAutor = handle;
+    var medios = mediosDe(tuit);
+    for (var k = 0; k < medios.length; k++) {
+      var item = itemDe(tuit, medios[k], k, tuitId, handle);
+      if (item) items.push(item);
+    }
+  }
+  if (items.length) sumarCatalogo(items);
+  return { items: items };
+}
+
+// La ventana del navegador visual de Kino: SIEMPRE visible (la persona la ve
+// y la conduce); ahí dentro está la sesión del login y el JavaScript de X.
+function abrirVentana(opciones) {
+  var navegador = kino.visualBrowser;
+  if (!navegador || navegador.available !== true) {
+    throw kino.error("unavailable", "sin ventana", {
+      userMessage: "Este Kino no puede abrir la ventana de X. Usa Recargar y los botones de siempre."
+    });
+  }
+  return navegador.open(opciones);
 }
 
 // ---------------------------------------------------------------------------
@@ -1298,8 +1428,15 @@ export async function browse(ref, cursor) {
   var esInicio = ref === "tl" || ref === "inicio";
   var esGuardados = ref === "bm" || ref === "guardados";
   var esGustan = ref === "lk" || ref === "likes" || ref === "gustan";
-  if (!esInicio && !esGuardados && !esGustan) {
+  var esBusqueda = ref === "bs" || ref === "busqueda";
+  if (!esInicio && !esGuardados && !esGustan && !esBusqueda) {
     throw kino.error("not_found", "ref " + String(ref).slice(0, 40));
+  }
+  if (esBusqueda) {
+    // La búsqueda por la ventana vive en la despensa: el «Ver más» del riel
+    // «Búsqueda en X» la sirve sin una petición nueva a la API sellada.
+    var recuerdoB = leerPantalla();
+    return { items: soloVideos((recuerdoB && recuerdoB.busqueda) || []) };
   }
   var fuente = esInicio ? "HomeTimeline" : esGuardados ? "Bookmarks" : "Likes";
   // Una página de X trae pocas publicaciones con vídeo: se juntan hasta 3
@@ -1513,6 +1650,7 @@ function guardarPantalla(data) {
       inicio: (data.inicio || []).slice(0, 40),
       guardados: (data.guardados || []).slice(0, 40),
       gustan: (data.gustan || []).slice(0, 40),
+      busqueda: (data.busqueda || []).slice(0, 40),
       fotos: (data.fotos || []).slice(0, 120),
       likesSinId: data.likesSinId === true,
       gustanCargado: data.gustanCargado === true,
@@ -1562,7 +1700,17 @@ async function cargarPantalla(conGustan, previa) {
       data.diag.push(claves[i] + ": " + (e && e.code || "?"));
     }
   }
-  data.gustanCargado = conGustan === true;
+  // Los Me gusta traídos por la ventana (gustanVentana) sobreviven: la API
+  // sigue negando la lista y borrarlos del recuerdo sería castigar a quien
+  // ya los trajo. Solo «salir» o «limpiar» los borra de verdad.
+  if (!data.gustan.length) {
+    var recuerdoG = leerPantalla();
+    if (recuerdoG && recuerdoG.gustan && recuerdoG.gustan.length) {
+      data.gustan = recuerdoG.gustan;
+      data.gustanCargado = true;
+    }
+  }
+  data.gustanCargado = conGustan === true || !!(data.gustan && data.gustan.length);
   data.likesSinId = !idsConsulta().Likes || likesEnPausa();
   data.fotos = fotosDelCatalogo(120);
   guardarPantalla(data);
@@ -1678,6 +1826,8 @@ function pestañaFavoritos(d) {
       icon: "heart"
     });
   }
+  kids.push({ type: "ElevatedButton", key: "gustanVentanaBtn", labelText: "Traer Me gusta por la ventana", icon: "open_in_new", onPressed: { event: "gustanVentana", timeoutMs: 30000 } });
+  kids.push({ type: "Text", text: "X niega a las apps la lista de Me gusta por su API sellada; la ventana abre tu cuenta en la web de X: espera a que se vean los vídeos y toca Listo, y Xjing los lee de esa misma página.", style: "caption" });
   kids.push({ type: "TextButton", key: "recargarFav", labelText: "Recargar", icon: "refresh", onPressed: { event: "recargar" } });
   return kids;
 }
@@ -1717,6 +1867,7 @@ function pestañaInicio(d) {
   if (d.inicio.length) { kids.push({ type: "titleRail", title: "Inicio de X", items: aItemsDeCarrusel(d.inicio), ref: "tl", key: "rail-i" }); rieles++; }
   if (d.guardados.length) { kids.push({ type: "titleRail", title: "Elementos guardados", items: aItemsDeCarrusel(d.guardados), ref: "bm", key: "rail-g" }); rieles++; }
   if (d.gustan.length) { kids.push({ type: "titleRail", title: "Me gusta", items: aItemsDeCarrusel(d.gustan), ref: "lk", key: "rail-m" }); rieles++; }
+  if (d.busqueda && d.busqueda.length) { kids.push({ type: "titleRail", title: "Búsqueda en X", items: aItemsDeCarrusel(d.busqueda), ref: "bs", key: "rail-b" }); rieles++; }
   if (!rieles) {
     kids.push({
       type: "emptyState",
@@ -1732,6 +1883,7 @@ function pestañaInicio(d) {
   for (var dg = 0; dg < (d.diag || []).length; dg++) {
     kids.push({ type: "Text", text: String(d.diag[dg]).slice(0, 200), style: "caption" });
   }
+  if (conSesion()) kids.push({ type: "TextButton", key: "buscarVentanaBtn", labelText: "Buscar en X por la ventana", icon: "search", onPressed: { event: "buscarVentana", timeoutMs: 30000 } });
   kids.push({ type: "TextButton", key: "recargarIni", labelText: "Recargar", icon: "refresh", onPressed: { event: "recargar", timeoutMs: 30000 } });
   return kids;
 }
@@ -1828,6 +1980,62 @@ async function eventoReal(ev) {
     } catch (err) {
       return { state: { data: (e.state && e.state.data) || pantallaVacia(), diagEvento: String((err && err.message) || err).slice(0, 200) } };
     }
+  }
+  if (e.name === "gustanVentana" || e.name === "buscarVentana") {
+    var porBusqueda = e.name === "buscarVentana";
+    var dV = (e.state && e.state.data) || leerPantalla() || pantallaVacia();
+    var tabV = porBusqueda ? "inicio" : "favoritos";
+    var handleV = dV.cuenta || cuentaGuardada() || handleDelCatalogo();
+    if (!handleV) {
+      return { state: { data: dV, vista: null, tab: tabV }, toast: { text: "Primero inicia sesión en Ajustes ▸ Xjing.", role: "error" } };
+    }
+    var resV;
+    try {
+      resV = await abrirVentana(porBusqueda ? {
+        url: X + "/explore",
+        title: "Busca en X (puedes filtrar por vídeos); toca Listo cuando se vean",
+        collect: { html: true, finalUrl: true },
+        userAgent: "browser",
+        timeoutMs: 600000
+      } : {
+        url: X + "/" + handleV + "/likes",
+        title: "Tus Me gusta: espera a que se vean los vídeos y toca Listo",
+        collect: { html: true, finalUrl: true },
+        userAgent: "browser",
+        timeoutMs: 600000
+      });
+    } catch (errV) {
+      var codeV = errV && errV.code ? errV.code : "";
+      return {
+        state: { data: dV, vista: null, tab: tabV },
+        toast: { text: codeV === "busy" ? "Ya hay una ventana de X abierta: ciérrala y vuelve a intentar." : "No se pudo abrir la ventana de X.", role: "error" }
+      };
+    }
+    if (!resV || resV.status !== "done" || !resV.html) {
+      return { state: { data: dV, vista: null, tab: tabV }, toast: { text: "La ventana se cerró sin traer la página." } };
+    }
+    var estadoV = estadoInicialDe(resV.html);
+    var leidosV = estadoV ? itemsDeEstado(estadoV) : { items: [] };
+    var vids = soloVideos(leidosV.items).slice(0, 40);
+    if (porBusqueda) {
+      dV.busqueda = vids;
+      guardarPantalla(dV);
+      return {
+        state: { data: dV, vista: null, tab: "inicio" },
+        toast: vids.length
+          ? { text: vids.length + " vídeos de tu búsqueda.", role: "success" }
+          : { text: "La página no traía vídeos: espera a que se vean dentro de la ventana y toca Listo." }
+      };
+    }
+    if (!vids.length) {
+      // La página no trajo nada: se conserva el Me gusta que ya había.
+      return { state: { data: dV, vista: null, tab: "favoritos" }, toast: { text: "La página no traía vídeos: espera a que se vean dentro de la ventana y toca Listo." } };
+    }
+    dV.gustan = vids;
+    dV.gustanCargado = true;
+    dV.likesSinId = false;
+    guardarPantalla(dV);
+    return { state: { data: dV, vista: null, tab: "favoritos" }, toast: { text: vids.length + " vídeos traídos de tus Me gusta.", role: "success" } };
   }
   if (e.name === "openFoto") {
     var ix = parseInt(e.arg, 10);
@@ -1939,6 +2147,12 @@ export async function job(ctx) {
     diag: [], likesSinId: !idsConsulta().Likes || likesEnPausa(),
     gustanCargado: colas[2].status === "fulfilled" && !!colas[2].value
   };
+  // Los Me gusta de la ventana también sobreviven al trabajo de fondo.
+  var recuerdoJ = leerPantalla();
+  if (recuerdoJ && recuerdoJ.gustan && recuerdoJ.gustan.length) {
+    dataJ.gustan = recuerdoJ.gustan;
+    dataJ.gustanCargado = true;
+  }
   var total = 0;
   for (var i = 0; i < colas.length; i++) {
     if (colas[i].status !== "fulfilled" || !colas[i].value) continue;

@@ -1,11 +1,11 @@
 {
   "id": "xjing",
   "name": "Xjing",
-  "version": "0.3.9",
+  "version": "0.4.0",
   "apiVersion": 20,
   "entry": "plugin.js",
   "icon": "icon.png",
-  "description": "X (Twitter) dentro de Kino. Inicia sesión y mira los vídeos de tu Inicio, tus Elementos guardados y tus Me gusta con URL fresca, descarga vídeos al aparato y mira las fotos de tus publicaciones en su cuadrícula, con visor con zoom y guardado de imagen. Busca en todo X.",
+  "description": "X (Twitter) dentro de Kino. Inicia sesión y mira los vídeos de tu Inicio, tus Elementos guardados y tus Me gusta con URL fresca, descarga vídeos al aparato y mira las fotos de tus publicaciones en su cuadrícula, con visor con zoom y guardado de imagen. Busca en todo X. Para tus Me gusta y la búsqueda, Xjing abre la ventana de X y lee lo que su propia web muestra.",
   "color": "#1D9BF0",
   "author": "Susejing",
   "creator": "susejlegend",
