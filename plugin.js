@@ -32,6 +32,20 @@
 //     no dice quién es la persona, la ventana abre X normal y ella navega
 //     a SUS Me gusta (foto ▸ Perfil ▸ Me gusta).
 //
+// Cambios 0.4.11 (log 14:18:26, 0.4.10: «ventana: closed
+// https://x.com/home» — el Registro nuevo funcionó a la primera: la ventana
+// se cerró estando en el INICIO de X, no en los Me gusta; la persona inició
+// sesión y cerró ahí):
+//   · Reconocer la nueva página «Historia» de X: si la dirección final
+//     contiene /likes pero sin el @ delante (Historia ▸ pestaña Me gusta),
+//     YA NO se rechaza como «no eran tus Me gusta»: aviso que guía por el
+//     camino que sí trae el @ (foto ▸ Perfil ▸ Me gusta), porque la
+//     identidad viaja en la URL de ese camino y el verify_credentials ya
+//     fracasó antes de abrir la ventana (en este teléfono la API de X no
+//     contesta; por eso la ventana abrió).
+//   · El caso sin /likes sigue rechazándose (el Listo desde el Inicio).
+//   · El camino RECOMENDADO no cambia: foto ▸ Perfil ▸ Me gusta → Listo.
+//
 // Cambios 0.4.10 (capturas 14:06, 0.4.9: la persona llegó a SUS Me gusta —
 // pestaña «Me gusta» de la nueva página «Historia» de X — y la ventana NO
 // se cerró sola: se quedó como un navegador sin «Listo» que apretar):
@@ -2221,6 +2235,16 @@ async function eventoReal(ev) {
         }
         var mC = /x\.com\/(?:i\/u\/\d+\/)?@?([A-Za-z0-9_]{1,15})\/likes\/?$/.exec(urlC);
         if (mC && mC[1]) realC = mC[1];
+        else if (urlC && /\/likes(\/|$)/.test(urlC)) {
+          // (0.4.11) La dirección SÍ es de Me gusta (trae /likes) pero no
+          // lleva el @ delante: es la nueva página «Historia» de X (tabs
+          // Guardados/Me gusta). Ahí la identidad no viaja en la URL — y el
+          // verify_credentials ya fracasó antes de abrir la ventana — así
+          // que se guía a la persona por el camino largo, donde la dirección
+          // SÍ trae el @ (x.com/<handle>/likes).
+          kino.log("ventana: Me gusta sin @ en la dirección", urlC);
+          return { state: { vista: null, tab: "cuenta" }, toast: { text: "Estabas en tus Me gusta, pero esa página no dice tu @ en la dirección: entra por tu foto ▸ Perfil ▸ Me gusta y toca Listo ahí.", role: "warning" } };
+        }
         else if (urlC) {
           kino.log("ventana: no eran los Me gusta", urlC);
           return { state: { vista: null, tab: "cuenta" }, toast: { text: "Lo que quedó abierto en la ventana no eran tus Me gusta: llega hasta TUS Me gusta (tu foto ▸ Perfil ▸ Me gusta) y toca Listo ahí mismo.", role: "warning" } };
