@@ -1954,13 +1954,17 @@ async function eventoReal(ev) {
   var e = ev || {};
   if (e.name === "tab") {
     var v = e.value === "fotos" ? "fotos" : e.value === "favoritos" ? "favoritos" : e.value === "cuenta" ? "cuenta" : "inicio";
+    kino.log("tab →", v);
     var state = { tab: v, vista: null };
     if (!(e.state && e.state.data)) {
       var recuerdoTab = leerPantalla();
       state.data = recuerdoTab || pantallaVacia();
-    } else if (v === "favoritos" && e.state.data.gustanCargado !== true) {
-      try { state.data = await cargarPantalla(true, e.state.data); } catch (err) { state.data = e.state.data; }
     }
+    // (0.4.5) El cambio de pestaña pinta AL INSTANTE: cargar los Me gusta
+    // aquí metía una caminata de red (hasta ~27 s con X lenta y la API de
+    // Me gusta sellada) ANTES de pintar: «le doy y no pasa nada». Los Me
+    // gusta se traen con SU botón, por la ventana, y el refresco de fondo
+    // hace el resto.
     return { state: state };
   }
   if (e.name === "open" || e.name === "recargar") {
@@ -2235,6 +2239,7 @@ export function screen(ctx) {
   try {
     return pantallaReal(ctx);
   } catch (e) {
+    kino.log("pantalla falló", String((e && e.message) || e).slice(0, 120));
     return {
       type: "Scaffold",
       body: {
@@ -2255,6 +2260,7 @@ export async function screenEvent(ev) {
   try {
     return await eventoReal(ev);
   } catch (e) {
+    kino.log("evento falló", (ev && ev.name) || "?", String((e && e.message) || e).slice(0, 120));
     return { state: { data: pantallaVacia(), diagEvento: String((e && e.message) || e).slice(0, 200) } };
   }
 }
