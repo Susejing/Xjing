@@ -32,6 +32,21 @@
 //     no dice quién es la persona, la ventana abre X normal y ella navega
 //     a SUS Me gusta (foto ▸ Perfil ▸ Me gusta).
 //
+// Cambios 0.4.10 (capturas 14:06, 0.4.9: la persona llegó a SUS Me gusta —
+// pestaña «Me gusta» de la nueva página «Historia» de X — y la ventana NO
+// se cerró sola: se quedó como un navegador sin «Listo» que apretar):
+//   · DOBLE RED DE SEGURIDAD: los títulos vuelven a llevar «; luego Listo»
+//     (siguen ≤60) PERO el doneWhen del auto-cierre SE MANTIENE. Si Kino
+//     lo obedece, la ventana se cierra sola y el Listo jamás aparece; si
+//     Kino lo ignora (sospecha: la build del teléfono no lo implementa),
+//     el Listo está ahí y el flujo funciona como en la 0.4.8.
+//   · REGISTRO del desenlace de TODA ventana (abrirVentana): «ventana:
+//     <status> <dirección final>» — con esto se ve de una si la dirección
+//     de los Me gusta de X cambió de forma (la «Historia» nueva puede no
+//     usar /likes en la URL). Y «ventana: no eran los Me gusta» cuando la
+//     dirección final no cuadra.
+//   · Avisos con la doble vía: «se cierra sola; si no, toca Listo».
+//
 // Cambios 0.4.9 (capturas 13:27-13:29, 0.4.8: la ventana ya abre, la
 // persona inicia sesión DENTRO y X la reconoce, pero dio «Listo» desde el
 // Inicio de X en vez de desde SUS Me gusta — y el cierre correcto exige
@@ -1131,7 +1146,12 @@ function abrirVentana(opciones) {
     kino.log("ventana: título recortado", String(op.title.length));
     op.title = op.title.slice(0, 60);
   }
-  return navegador.open(op);
+  return navegador.open(op).then(function(res) {
+    // (0.4.10) Diagnóstico: qué devolvió la ventana (status y dirección final,
+    // sin ?ni #). Con esto el Registro dice POR DÓNDE se fue cada ventana.
+    kino.log("ventana:", res && res.status, res && res.finalUrl ? String(res.finalUrl).split("?")[0].split("#")[0] : "(sin dirección)");
+    return res;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1896,7 +1916,7 @@ function pestañaFavoritos(d) {
     });
   }
   kids.push({ type: "ElevatedButton", key: "gustanVentanaBtn", labelText: "Traer Me gusta por la ventana", icon: "open_in_new", onPressed: { event: "gustanVentana", timeoutMs: 30000 } });
-  kids.push({ type: "Text", text: "X niega a las apps la lista de Me gusta por su API sellada; la ventana abre tu cuenta en la web de X: espera a que se vean los vídeos: al llegar a ellos la ventana se cierra sola y Xjing los lee de esa misma página.", style: "caption" });
+  kids.push({ type: "Text", text: "X niega a las apps la lista de Me gusta por su API sellada; la ventana abre tu cuenta en la web de X: espera a que se vean los vídeos: al llegar a ellos la ventana se cierra sola (si no, toca Listo) y Xjing los lee de esa misma página.", style: "caption" });
   kids.push({ type: "TextButton", key: "recargarFav", labelText: "Recargar", icon: "refresh", onPressed: { event: "recargar" } });
   return kids;
 }
@@ -1915,7 +1935,7 @@ function pestañaCuenta(d) {
     kids.push({ type: "Text", text: "Sesión puesta · cuenta por confirmar", style: "h4" });
     kids.push({
       type: "Text",
-      text: "Xjing tiene tu sesión, pero X no confirmó todavía QUIÉN eres: el nombre que antes aparecía aquí era el último autor de tus vídeos, no tu cuenta. Toca el botón y, en la ventana, ve hasta TUS Me gusta (foto ▸ Perfil ▸ Me gusta) y la ventana se cierra sola.",
+      text: "Xjing tiene tu sesión, pero X no confirmó todavía QUIÉN eres: el nombre que antes aparecía aquí era el último autor de tus vídeos, no tu cuenta. Toca el botón y, en la ventana, ve hasta TUS Me gusta (foto ▸ Perfil ▸ Me gusta): la ventana se cierra sola; si no, toca Listo ahí mismo.",
       style: "caption"
     });
     kids.push({ type: "TextButton", key: "confirmarCuentaBtn", labelText: "Confirmar mi cuenta", icon: "verified", onPressed: { event: "confirmarCuenta", timeoutMs: 30000 } });
@@ -2107,7 +2127,7 @@ async function eventoReal(ev) {
         timeoutMs: 600000
       } : {
         url: X + "/",
-        title: "Ve a TUS Me gusta: foto ▸ Perfil ▸ Me gusta",
+        title: "Ve a TUS Me gusta: foto ▸ Perfil ▸ Me gusta; luego Listo",
         collect: { html: true, finalUrl: true },
         doneWhen: { urlMatches: "https://x.com/*/likes*" },
         userAgent: "browser",
@@ -2144,7 +2164,7 @@ async function eventoReal(ev) {
     }
     var urlV = resV.finalUrl ? String(resV.finalUrl).split("?")[0].split("#")[0] : "";
     if (/i\/flow\/login/.test(urlV)) {
-      return { state: { vista: null, tab: tabV }, toast: { text: "La ventana llegó sin tu sesión: toca «Iniciar sesión» dentro de la ventana, entra a TU cuenta, ve a tus Me gusta y espera: la ventana se cierra sola.", role: "warning" } };
+      return { state: { vista: null, tab: tabV }, toast: { text: "La ventana llegó sin tu sesión: toca «Iniciar sesión» dentro de la ventana, entra a TU cuenta, ve a tus Me gusta: la ventana se cierra sola; si no, toca Listo.", role: "warning" } };
     }
     var estadoV = estadoInicialDe(resV.html);
     var leidosV = estadoV ? itemsDeEstado(estadoV) : { items: [] };
@@ -2189,7 +2209,7 @@ async function eventoReal(ev) {
       try {
         var resC = await abrirVentana({
           url: X + "/home",
-          title: "Llega a TUS Me gusta: foto ▸ Perfil ▸ Me gusta",
+          title: "Llega a TUS Me gusta: foto ▸ Perfil ▸ Me gusta; luego Listo",
           collect: { html: true, finalUrl: true },
           doneWhen: { urlMatches: "https://x.com/*/likes*" },
           userAgent: "browser",
@@ -2202,7 +2222,8 @@ async function eventoReal(ev) {
         var mC = /x\.com\/(?:i\/u\/\d+\/)?@?([A-Za-z0-9_]{1,15})\/likes\/?$/.exec(urlC);
         if (mC && mC[1]) realC = mC[1];
         else if (urlC) {
-          return { state: { vista: null, tab: "cuenta" }, toast: { text: "Lo que quedó abierto en la ventana no eran tus Me gusta: llega hasta TUS Me gusta (tu foto ▸ Perfil ▸ Me gusta) y la ventana se cierra sola.", role: "warning" } };
+          kino.log("ventana: no eran los Me gusta", urlC);
+          return { state: { vista: null, tab: "cuenta" }, toast: { text: "Lo que quedó abierto en la ventana no eran tus Me gusta: llega hasta TUS Me gusta (tu foto ▸ Perfil ▸ Me gusta) y toca Listo ahí mismo.", role: "warning" } };
         }
       } catch (errW) {
         kino.log("confirmar: ventana falló", errW && errW.code);
