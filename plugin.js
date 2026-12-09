@@ -800,6 +800,7 @@ function anioDe(tuit) {
   var t = Date.parse(creado);
 
 
+
   if (isNaN(t)) return 0;
   return new Date(t).getFullYear();
 }
@@ -1554,6 +1555,9 @@ async function cargarPantalla(conGustan, previa) {
     }
     try {
       data[claves[i]] = soloVideos(paginaAItems(colas[i].value, fuentes[i]).items).slice(0, 20);
+      // X contestó pero sin vídeos (lista vacía o pura foto): dejarlo por
+      // escrito para no confundir «X no contesta» con «X contestó vacío».
+      if (!data[claves[i]].length) data.diag.push(claves[i] + ": X contestó sin vídeos en esta lista");
     } catch (e) {
       data.diag.push(claves[i] + ": " + (e && e.code || "?"));
     }
@@ -1595,6 +1599,7 @@ function pantallaFoto(s, d) {
       zoom: true,
       children: [{
         type: "Column",
+
 
         gap: 10,
         padding: 12,
