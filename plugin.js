@@ -32,6 +32,21 @@
 //     no dice quién es la persona, la ventana abre X normal y ella navega
 //     a SUS Me gusta (foto ▸ Perfil ▸ Me gusta).
 //
+// Cambios 0.4.9 (capturas 13:27-13:29, 0.4.8: la ventana ya abre, la
+// persona inicia sesión DENTRO y X la reconoce, pero dio «Listo» desde el
+// Inicio de X en vez de desde SUS Me gusta — y el cierre correcto exige
+// estar justo ahí):
+//   · La ventana de Me gusta ahora SE CIERRA SOLA en cuanto su dirección
+//     llega a los Me gusta propios (doneWhen.urlMatches
+//     "https://x.com/*/likes*"): ya no existe el «Listo» que se pueda dar
+//     en la página equivocada.
+//   · La variante que ARRANCA en /likes conserva «Listo»: su dirección ya
+//     coincide con el patrón al abrirse y el auto-cierre la cerraría vacía
+//     (la ventana abre SIN cookies: hay que iniciar sesión dentro).
+//   · Avisos actualizados («la ventana se cierra sola»), incluido el del
+//     «Listo y se corrige» que quedaba huérfano; el cierre manual avisa
+//     que se cerró antes de llegar.
+//
 // Cambios 0.4.8 (capturas 13:17/13:19, 0.4.7: el @ajeno ya se quita bien,
 // pero «Confirmar mi cuenta» y «Traer Me gusta por la ventana» morían con
 // «No se pudo abrir la ventana de X (bad_args)» ANTES de abrirse):
@@ -1881,7 +1896,7 @@ function pestañaFavoritos(d) {
     });
   }
   kids.push({ type: "ElevatedButton", key: "gustanVentanaBtn", labelText: "Traer Me gusta por la ventana", icon: "open_in_new", onPressed: { event: "gustanVentana", timeoutMs: 30000 } });
-  kids.push({ type: "Text", text: "X niega a las apps la lista de Me gusta por su API sellada; la ventana abre tu cuenta en la web de X: espera a que se vean los vídeos y toca Listo, y Xjing los lee de esa misma página.", style: "caption" });
+  kids.push({ type: "Text", text: "X niega a las apps la lista de Me gusta por su API sellada; la ventana abre tu cuenta en la web de X: espera a que se vean los vídeos: al llegar a ellos la ventana se cierra sola y Xjing los lee de esa misma página.", style: "caption" });
   kids.push({ type: "TextButton", key: "recargarFav", labelText: "Recargar", icon: "refresh", onPressed: { event: "recargar" } });
   return kids;
 }
@@ -1900,7 +1915,7 @@ function pestañaCuenta(d) {
     kids.push({ type: "Text", text: "Sesión puesta · cuenta por confirmar", style: "h4" });
     kids.push({
       type: "Text",
-      text: "Xjing tiene tu sesión, pero X no confirmó todavía QUIÉN eres: el nombre que antes aparecía aquí era el último autor de tus vídeos, no tu cuenta. Toca el botón y, en la ventana, ve hasta TUS Me gusta (foto ▸ Perfil ▸ Me gusta) y toca Listo.",
+      text: "Xjing tiene tu sesión, pero X no confirmó todavía QUIÉN eres: el nombre que antes aparecía aquí era el último autor de tus vídeos, no tu cuenta. Toca el botón y, en la ventana, ve hasta TUS Me gusta (foto ▸ Perfil ▸ Me gusta) y la ventana se cierra sola.",
       style: "caption"
     });
     kids.push({ type: "TextButton", key: "confirmarCuentaBtn", labelText: "Confirmar mi cuenta", icon: "verified", onPressed: { event: "confirmarCuenta", timeoutMs: 30000 } });
@@ -2092,8 +2107,9 @@ async function eventoReal(ev) {
         timeoutMs: 600000
       } : {
         url: X + "/",
-        title: "Ve a TUS Me gusta: foto ▸ Perfil ▸ Me gusta; luego Listo",
+        title: "Ve a TUS Me gusta: foto ▸ Perfil ▸ Me gusta",
         collect: { html: true, finalUrl: true },
+        doneWhen: { urlMatches: "https://x.com/*/likes*" },
         userAgent: "browser",
         timeoutMs: 600000
       };
@@ -2124,11 +2140,11 @@ async function eventoReal(ev) {
     }
     if (!resV || resV.status !== "done" || !resV.html) {
       kino.log("ventana: estado", resV && resV.status);
-      return { state: { vista: null, tab: tabV }, toast: { text: "La ventana se cerró sin traer la página." } };
+      return { state: { vista: null, tab: tabV }, toast: { text: "La ventana se cerró antes de llegar a TUS Me gusta: reintenta." } };
     }
     var urlV = resV.finalUrl ? String(resV.finalUrl).split("?")[0].split("#")[0] : "";
     if (/i\/flow\/login/.test(urlV)) {
-      return { state: { vista: null, tab: tabV }, toast: { text: "La ventana llegó sin tu sesión: toca «Iniciar sesión» dentro de la ventana, entra a TU cuenta, ve a tus Me gusta y toca Listo.", role: "warning" } };
+      return { state: { vista: null, tab: tabV }, toast: { text: "La ventana llegó sin tu sesión: toca «Iniciar sesión» dentro de la ventana, entra a TU cuenta, ve a tus Me gusta y espera: la ventana se cierra sola.", role: "warning" } };
     }
     var estadoV = estadoInicialDe(resV.html);
     var leidosV = estadoV ? itemsDeEstado(estadoV) : { items: [] };
@@ -2140,12 +2156,12 @@ async function eventoReal(ev) {
         state: { vista: null, tab: "inicio" },
         toast: vids.length
           ? { text: vids.length + " vídeos de tu búsqueda.", role: "success" }
-          : { text: "La página no traía vídeos: espera a que se vean dentro de la ventana y toca Listo." }
+          : { text: "La página no traía vídeos: espera a que se vean dentro de la ventana." }
       };
     }
     if (!vids.length) {
       // La página no trajo nada: se conserva el Me gusta que ya había.
-      return { state: { vista: null, tab: "favoritos" }, toast: { text: "La página no traía vídeos: espera a que se vean dentro de la ventana y toca Listo." } };
+      return { state: { vista: null, tab: "favoritos" }, toast: { text: "La página no traía vídeos: espera a que se vean dentro de la ventana." } };
     }
     // El finalUrl de unos Me gusta vistos DENTRO de la sesión es la prueba
     // más firme de quién es la persona: se corrige aquí mismo (0.4.2 guardó
@@ -2173,8 +2189,9 @@ async function eventoReal(ev) {
       try {
         var resC = await abrirVentana({
           url: X + "/home",
-          title: "Llega a TUS Me gusta: foto ▸ Perfil ▸ Me gusta; luego Listo",
+          title: "Llega a TUS Me gusta: foto ▸ Perfil ▸ Me gusta",
           collect: { html: true, finalUrl: true },
+          doneWhen: { urlMatches: "https://x.com/*/likes*" },
           userAgent: "browser",
           timeoutMs: 600000
         });
@@ -2185,7 +2202,7 @@ async function eventoReal(ev) {
         var mC = /x\.com\/(?:i\/u\/\d+\/)?@?([A-Za-z0-9_]{1,15})\/likes\/?$/.exec(urlC);
         if (mC && mC[1]) realC = mC[1];
         else if (urlC) {
-          return { state: { vista: null, tab: "cuenta" }, toast: { text: "Lo que quedó abierto en la ventana no eran tus Me gusta: llega hasta TUS Me gusta (tu foto ▸ Perfil ▸ Me gusta), toca Listo y se corrige.", role: "warning" } };
+          return { state: { vista: null, tab: "cuenta" }, toast: { text: "Lo que quedó abierto en la ventana no eran tus Me gusta: llega hasta TUS Me gusta (tu foto ▸ Perfil ▸ Me gusta) y la ventana se cierra sola.", role: "warning" } };
         }
       } catch (errW) {
         kino.log("confirmar: ventana falló", errW && errW.code);
