@@ -799,6 +799,7 @@ function anioDe(tuit) {
   if (!creado) return 0;
   var t = Date.parse(creado);
 
+
   if (isNaN(t)) return 0;
   return new Date(t).getFullYear();
 }
@@ -1232,7 +1233,6 @@ export async function validateSettings(valores) {
 // ---------------------------------------------------------------------------
 
 export async function home() {
-  var filas = [];
   var handle = cuentaGuardada();
 
   if (!conSesion()) {
@@ -1246,51 +1246,47 @@ export async function home() {
     }];
   }
 
-  var colas = await Promise.allSettled([
-    paginaInicio(null, { count: 20, timeoutMs: 9000 }),
-    paginaGuardados(null, { count: 20, timeoutMs: 9000 }),
-    paginaMeGusta(null, { count: 20, timeoutMs: 9000 })
-  ]);
-
-  var pagInicio = colas[0].status === "fulfilled" ? colas[0].value : null;
-  var pagGuardados = colas[1].status === "fulfilled" ? colas[1].value : null;
-  var pagGustan = colas[2].status === "fulfilled" ? colas[2].value : null;
-  if (colas[2].status === "rejected") kino.log("likes:", colas[2].reason && colas[2].reason.code);
-
-  if (colas[0].status === "rejected" && colas[1].status === "rejected") {
-    // Los dos caudales principales fallaron: el error manda (con su mensaje claro).
-    throw colas[0].reason || colas[1].reason;
-  }
-
-  var inicio = pagInicio ? paginaAItems(pagInicio, "HomeTimeline") : { items: [] };
-  var guardados = pagGuardados ? paginaAItems(pagGuardados, "Bookmarks") : { items: [] };
-  var gustan = pagGustan ? paginaAItems(pagGustan, "Likes") : { items: [] };
-
-  if (inicio.items.length) {
-    filas.push({
-      id: "inicio",
-      title: "Xjing · Inicio",
-      ref: "tl",
+  // Fila de Xjing blindada (la lección de los esqueletos, aplicada del todo):
+  // el Inicio de Kino JAMÁS espera la red. Sirve lo que el teléfono recuerda
+  // (la despensa que guarda la pantalla y que refresca el trabajo de fondo
+  // cada hora, donde Kino sí corta los tiempos). Sin recuerdo, guía.
+  var recuerdo = leerPantalla();
+  if (!recuerdo) {
+    return [{
+      id: "sin-datos",
+      title: "Abre Xjing y toca Recargar para traer tus vídeos",
+      ref: "bm",
       genre: "entretenimiento",
-      items: soloVideos(inicio.items)
-    });
+      items: []
+    }];
   }
-  if (guardados.items.length) {
+  return filasDesdePantalla(recuerdo, handle);
+}
+
+function filasDesdePantalla(p, handle) {
+  var filas = [];
+  if (p.inicio && p.inicio.length) {
+    filas.push({ id: "inicio", title: "Xjing · Inicio", ref: "tl", genre: "entretenimiento", items: p.inicio });
+  }
+  if (p.guardados && p.guardados.length) {
     filas.push({
       id: "guardados",
       title: handle ? "Xjing · Guardados de @" + handle : "Xjing · Tus Elementos guardados",
       ref: "bm",
       genre: "entretenimiento",
-      items: soloVideos(guardados.items)
+      items: p.guardados
     });
   }
-  if (gustan.items.length) {
+  if (p.gustan && p.gustan.length) {
+    filas.push({ id: "gustan", title: "Xjing · Me gusta", ref: "lk", genre: "entretenimiento", items: p.gustan });
+  }
+  if (!filas.length) {
     filas.push({
-      id: "gustan",
-      title: "Xjing · Me gusta",
-      ref: "lk",
+      id: "sin-datos",
+      title: "Abre Xjing y toca Recargar para traer tus vídeos",
+      ref: "bm",
       genre: "entretenimiento",
-      items: soloVideos(gustan.items)
+      items: []
     });
   }
   return filas;
@@ -1603,6 +1599,7 @@ function pantallaFoto(s, d) {
         gap: 10,
         padding: 12,
         onSwipeLeft: { event: "fotoNext" },
+
         onSwipeRight: { event: "fotoPrev" },
         children: [
           { type: "Image", key: "shareImg", url: urlGrande, fit: "width" },
@@ -1930,15 +1927,24 @@ export async function job(ctx) {
     paginaMeGusta(null, { count: 40, timeoutMs: 9000 })
   ]);
   var fuentes = ["HomeTimeline", "Bookmarks", "Likes"];
+  var clavesJ = ["inicio", "guardados", "gustan"];
+  var dataJ = {
+    cuenta: cuentaGuardada() || handleDelCatalogo(),
+    inicio: [], guardados: [], gustan: [], fotos: fotosDelCatalogo(120),
+    diag: [], likesSinId: !idsConsulta().Likes || likesEnPausa(),
+    gustanCargado: colas[2].status === "fulfilled" && !!colas[2].value
+  };
   var total = 0;
   for (var i = 0; i < colas.length; i++) {
     if (colas[i].status !== "fulfilled" || !colas[i].value) continue;
     try {
       var leida = paginaAItems(colas[i].value, fuentes[i]);
+      dataJ[clavesJ[i]] = soloVideos(leida.items).slice(0, 20);
       total += leida.items.length;
     } catch (e) {
       kino.log("job:", e && e.code);
     }
   }
+  guardarPantalla(dataJ);
   kino.log("job:", total + " títulos al día");
 }
