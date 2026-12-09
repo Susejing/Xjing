@@ -1843,11 +1843,12 @@ function pestañaCuenta(d) {
       text: "Los vídeos se ven en las filas del Inicio de Kino o en las pestañas de esta pantalla; desde el reproductor puedes DESCARGAR el vídeo al aparato. Las fotos viven en la pestaña Fotos.",
       style: "caption"
     });
+    kids.push({ type: "TextButton", key: "corregirCuentaBtn", labelText: "No es mi cuenta: corregir", icon: "sync_problem", onPressed: { event: "confirmarCuenta", timeoutMs: 30000 } });
   } else if (conSesion()) {
     kids.push({ type: "Text", text: "Sesión puesta · cuenta por confirmar", style: "h4" });
     kids.push({
       type: "Text",
-      text: "Xjing tiene tu sesión, pero X no confirmó todavía QUIÉN eres: el nombre que antes aparecía aquí era el último autor de tus vídeos, no tu cuenta. Toca el botón: si X no responde, se abre una ventana para que vayas a tu foto ▸ Perfil y toques Listo.",
+      text: "Xjing tiene tu sesión, pero X no confirmó todavía QUIÉN eres: el nombre que antes aparecía aquí era el último autor de tus vídeos, no tu cuenta. Toca el botón y, en la ventana, ve hasta TUS Me gusta (foto ▸ Perfil ▸ Me gusta) y toca Listo.",
       style: "caption"
     });
     kids.push({ type: "TextButton", key: "confirmarCuentaBtn", labelText: "Confirmar mi cuenta", icon: "verified", onPressed: { event: "confirmarCuenta", timeoutMs: 30000 } });
@@ -2055,6 +2056,10 @@ async function eventoReal(ev) {
       kino.log("ventana: estado", resV && resV.status);
       return { state: { data: dV, vista: null, tab: tabV }, toast: { text: "La ventana se cerró sin traer la página." } };
     }
+    var urlV = resV.finalUrl ? String(resV.finalUrl).split("?")[0].split("#")[0] : "";
+    if (/i\/flow\/login/.test(urlV)) {
+      return { state: { data: dV, vista: null, tab: tabV }, toast: { text: "La ventana llegó sin tu sesión: toca «Iniciar sesión» dentro de la ventana, entra a TU cuenta, ve a tus Me gusta y toca Listo.", role: "warning" } };
+    }
     var estadoV = estadoInicialDe(resV.html);
     var leidosV = estadoV ? itemsDeEstado(estadoV) : { items: [] };
     var vids = soloVideos(leidosV.items).slice(0, 40);
@@ -2072,6 +2077,14 @@ async function eventoReal(ev) {
       // La página no trajo nada: se conserva el Me gusta que ya había.
       return { state: { data: dV, vista: null, tab: "favoritos" }, toast: { text: "La página no traía vídeos: espera a que se vean dentro de la ventana y toca Listo." } };
     }
+    // El finalUrl de unos Me gusta vistos DENTRO de la sesión es la prueba
+    // más firme de quién es la persona: se corrige aquí mismo (0.4.2 guardó
+    // un @ajeno con el camino débil del perfil).
+    var mG = /x\.com\/(?:i\/u\/\d+\/)?@?([A-Za-z0-9_]{1,15})\/likes\/?$/.exec(urlV);
+    if (mG && mG[1] && mG[1] !== dV.cuenta) {
+      recordarCuenta(mG[1]);
+      dV.cuenta = mG[1];
+    }
     dV.gustan = vids;
     dV.gustanCargado = true;
     dV.likesSinId = false;
@@ -2082,24 +2095,32 @@ async function eventoReal(ev) {
     var dC = (e.state && e.state.data) || leerPantalla() || pantallaVacia();
     var realC = "";
     try { realC = await quienSoy(null, 8000) || ""; } catch (errC) { realC = ""; kino.log("confirmar: verify falló", errC && errC.code); }
-    if (!realC) realC = cuentaGuardada();
-    // Respaldo por la ventana: verify_credentials también acabó sellado para
-    // apps (0.4.1 en el teléfono: «X no confirmó la cuenta ahora»). La
-    // persona navega a SU perfil y el finalUrl de la página dice el @handle.
+    // verify_credentials está sellado y el handle guardado puede estar
+    // envenenado con un @ajeno (0.4.2 en el teléfono: «Conectado como
+    // @forcea9999»): la palabra final la tiene la ventana, y SOLO se acepta
+    // si la página donde quedó la persona son SUS Me gusta.
     if (!realC && conSesion()) {
       try {
         var resC = await abrirVentana({
           url: X + "/home",
-          title: "Toca tu foto (arriba a la izquierda) ▸ Perfil; cuando veas tu perfil, toca Listo",
+          title: "Toca tu foto ▸ Perfil ▸ Me gusta; cuando veas TUS Me gusta, toca Listo",
           collect: { html: true, finalUrl: true },
           userAgent: "browser",
           timeoutMs: 600000
         });
-        if (resC && resC.status === "done" && resC.finalUrl) {
-          var mC = /x\.com\/(?:i\/u\/\d+\/)?@?([A-Za-z0-9_]{1,15})\/?$/.exec(String(resC.finalUrl).split("?")[0].split("#")[0]);
-          if (mC && mC[1] && !/^(home|i|settings|explore|search|notifications|messages|compose|intent|hashtag)$/.test(mC[1])) realC = mC[1];
+        var urlC = resC && resC.status === "done" && resC.finalUrl ? String(resC.finalUrl).split("?")[0].split("#")[0] : "";
+        if (/i\/flow\/login/.test(urlC)) {
+          return { state: { data: dC, vista: null, tab: "cuenta" }, toast: { text: "La ventana llegó sin tu sesión: toca «Iniciar sesión» dentro de la ventana, entra a TU cuenta y vuelve a intentar.", role: "warning" } };
         }
-      } catch (errW) { kino.log("confirmar: ventana falló", errW && errW.code); }
+        var mC = /x\.com\/(?:i\/u\/\d+\/)?@?([A-Za-z0-9_]{1,15})\/likes\/?$/.exec(urlC);
+        if (mC && mC[1]) realC = mC[1];
+        else if (urlC) {
+          return { state: { data: dC, vista: null, tab: "cuenta" }, toast: { text: "Lo que quedó abierto en la ventana no eran tus Me gusta: llega hasta TUS Me gusta (tu foto ▸ Perfil ▸ Me gusta), toca Listo y se corrige.", role: "warning" } };
+        }
+      } catch (errW) {
+        kino.log("confirmar: ventana falló", errW && errW.code);
+        if (!realC) realC = cuentaGuardada();
+      }
     }
     if (realC) {
       recordarCuenta(realC);
