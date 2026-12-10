@@ -32,6 +32,26 @@
 //     no dice quién es la persona, la ventana abre X normal y ella navega
 //     a SUS Me gusta (foto ▸ Perfil ▸ Me gusta).
 //
+// Cambios 0.4.13 (teléfono, 0.4.12: ¡«Conectado como @Susejing»! — la
+// identificación por contenido funcionó a la primera. Quedaron dos dudas:
+// Favoritos siguió vacío tras traer los Me gusta por la ventana, y el
+// buscador parecía quedarse en ~20 vídeos):
+//   · DESCUBIERTO el tope real: guardarPantalla recortaba TODAS las listas
+//     de la despensa a 40 (gustan, busqueda, inicio, guardados) — nunca se
+//     podían ver más aunque la página trajera más. Subido a 80 (la despensa
+//     vive en almacenamiento storageLarge, no en el parche de 64 KB).
+//   · REGISTRO de lo que trae la página de la ventana: «ventana: leyó N
+//     items, M vídeos · <título>». Con una prueba se distingue si la página
+//     llegó vacía (el estado de X no se actualizó al navegar por dentro) o
+//     si los Me gusta eran FOTOS, que Favoritos no muestra (solo vídeos).
+//   · Si los Me gusta traían fotos y ningún vídeo, el aviso ahora lo dice
+//     («traían N fotos, quedan en la pestaña Fotos») en vez de un genérico.
+//   · Tope de la ventana también subió: 40 → 80. Consejo para más
+//     resultados: scrollear DENTRO de la ventana antes de tocar Listo (la
+//     página carga más tuits al bajar y Xjing los lee a todos).
+//   · El «Inicio» de la pantalla muestra lo más nuevo de tu línea; si X no
+//     trajo publicaciones nuevas, Recargar repite lo mismo: no es bug.
+//
 // Cambios 0.4.12 (capturas 16:27-16:30 + log, 0.4.11: la persona llegó a la
 // pestaña Me gusta de la «Historia» de X y la ventana ni se cerró sola ni
 // tenía botón Listo; cerró con la X y el log dijo «closed x.com/home»):
@@ -1768,10 +1788,13 @@ function guardarPantalla(data) {
   try {
     var chico = {
       cuenta: data.cuenta || "",
-      inicio: (data.inicio || []).slice(0, 40),
-      guardados: (data.guardados || []).slice(0, 40),
-      gustan: (data.gustan || []).slice(0, 40),
-      busqueda: (data.busqueda || []).slice(0, 40),
+      // (0.4.13) 40 → 80: el recorte de la despensa era el tope real que se
+      // sentía en el buscador y en las filas. La despensa vive en
+      // almacenamiento (capability storageLarge), no en el parche de 64 KB.
+      inicio: (data.inicio || []).slice(0, 80),
+      guardados: (data.guardados || []).slice(0, 80),
+      gustan: (data.gustan || []).slice(0, 80),
+      busqueda: (data.busqueda || []).slice(0, 80),
       fotos: (data.fotos || []).slice(0, 120),
       likesSinId: data.likesSinId === true,
       gustanCargado: data.gustanCargado === true,
@@ -2200,7 +2223,12 @@ async function eventoReal(ev) {
     }
     var estadoV = estadoInicialDe(resV.html);
     var leidosV = estadoV ? itemsDeEstado(estadoV) : { items: [] };
-    var vids = soloVideos(leidosV.items).slice(0, 40);
+    // (0.4.13) Tope subido a 80 y Registro de lo que trajo la página: con
+    // una sola prueba se ve si la página llegó vacía (el estado de X no se
+    // actualizó al navegar por dentro) o si los Me gusta eran fotos.
+    var tituloV = (/<title[^>]*>([^<]*)<\/title>/i.exec(resV.html || "") || [])[1] || "";
+    var vids = soloVideos(leidosV.items).slice(0, 80);
+    kino.log("ventana: leyó", leidosV.items.length, "items,", vids.length, "vídeos ·", String(tituloV).slice(0, 50));
     if (porBusqueda) {
       dV.busqueda = vids;
       guardarPantalla(dV);
@@ -2212,8 +2240,11 @@ async function eventoReal(ev) {
       };
     }
     if (!vids.length) {
-      // La página no trajo nada: se conserva el Me gusta que ya había.
-      return { state: { vista: null, tab: "favoritos" }, toast: { text: "La página no traía vídeos: espera a que se vean dentro de la ventana." } };
+      // La página no trajo vídeos: se conserva el Me gusta que ya había.
+      // (0.4.13) Si traía FOTOS, se lo decimos: esas quedan en la pestaña
+      // Fotos (el catálogo las guarda con foto: true desde la 0.1.2).
+      var fotosV = leidosV.items.length;
+      return { state: { vista: null, tab: "favoritos" }, toast: { text: fotosV > 0 ? "Tus Me gusta traían " + fotosV + " fotos (quedan en la pestaña Fotos) y ningún vídeo." : "La página no traía vídeos: espera a que se vean dentro de la ventana." } };
     }
     // El finalUrl de unos Me gusta vistos DENTRO de la sesión es la prueba
     // más firme de quién es la persona: se corrige aquí mismo (0.4.2 guardó
