@@ -32,6 +32,37 @@
 //     no dice quién es la persona, la ventana abre X normal y ella navega
 //     a SUS Me gusta (foto ▸ Perfil ▸ Me gusta).
 //
+// Cambios 0.4.14 (log 02:12 y 03:10 + capturas 03:09, 0.4.13: el Listo de la
+// ventana de Me gusta se dio DOS VECES con el inicio de X en pantalla
+// («ventana: leyó 0 items, 0 vídeos · Historia / X») y el aviso decía «La
+// página no traía vídeos», que no era lo que pasaba; además el job volvió a
+// golpear su tope de 256 KB y esta vez la despensa quedó sin guardar:
+// «storageSet refused» DESPUÉS de escribir el catálogo):
+//   · LA VENTANA DE ME GUSTA ABRE DIRECTO en los Me gusta de la cuenta
+//     confirmada (X/<cuenta>/likes): cuando ya sabemos quién es la persona
+//     (inicio de sesión, Confirmar mi cuenta por contenido, o una URL /likes
+//     de verdad), ya no hay que navegar a mano. Si la cuenta guardada
+//     llegara a estar mal, el título de la página («(@cuenta)») lo delata y
+//     NADA se guarda.
+//   · LA PÁGINA EQUIVOCADA YA NO SE TRAGA: el inicio de X también trae
+//     vídeos, y guardarlos como «Me gusta» era un error silencioso. Ahora,
+//     sin «(@cuenta)» en el título y sin /likes en la dirección, no se
+//     guarda nada y el aviso guía: tu foto ▸ Perfil ▸ pestaña Me gusta ▸
+//     Listo (antes decía «la página no traía vídeos», que confundía).
+//   · NUEVA LÍNEA «Siguiendo de X» como PRIMER riel del Inicio:
+//     HomeLatestTimeline, la pestaña cronológica de X, SOLO cuentas que
+//     sigues — ahí vive el gusto de la persona; el «Para ti» algorítmico que
+//     llenaba el Inicio es de X, no de Xjing, y abajo mete tendencias ajenas
+//     (capturas 02:10 y 03:09: noticias y podcasts tras los primeros
+//     vídeos). El descubridor la busca solo en los paquetes de x.com; a mano
+//     se pega «siguiendo:código» en Ajustes ▸ Xjing ▸ Identificador de la
+//     API. Sin identificador, el riel simplemente no aparece.
+//   · El job YA NO DESPERDICIA su presupuesto de escritura (256 KB por
+//     corrida): la despensa se guarda PRIMERO y el catálogo UNA sola vez al
+//     final, con todo el lote junto — antes cada página reescribía el
+//     catálogo entero (hasta 220000 caracteres por escritura) y la corrida
+//     moría a la mitad.
+//
 // Cambios 0.4.13 (teléfono, 0.4.12: ¡«Conectado como @Susejing»! — la
 // identificación por contenido funcionó a la primera. Quedaron dos dudas:
 // Favoritos siguió vacío tras traer los Me gusta por la ventana, y el
@@ -469,7 +500,7 @@ function opsGuardadas() {
   if (!cruda) return null;
   try {
     var p = JSON.parse(cruda);
-    if (p && (typeof p.Bookmarks === "string" || typeof p.HomeTimeline === "string")) return p;
+    if (p && (typeof p.Bookmarks === "string" || typeof p.HomeTimeline === "string" || typeof p.HomeLatest === "string")) return p;
   } catch (e) { /* se vuelve a descubrir */ }
   return null;
 }
@@ -477,11 +508,11 @@ function opsGuardadas() {
 function idsConsulta() {
   var manual = ajuste("queryId");
   // Formas: «XXXX» (solo guardados), «bookmarks:XXXX», «home:XXXX» o «likes:XXXX».
-  var m = /^(bookmarks|home|likes)[:=]\s*([A-Za-z0-9_-]{10,60})$/i.exec(String(manual || ""));
+  var m = /^(bookmarks|home|likes|siguiendo)[:=]\s*([A-Za-z0-9_-]{10,60})$/i.exec(String(manual || ""));
   if (m) {
     var out = {};
     var cual = m[1].toLowerCase();
-    out[cual === "likes" ? "Likes" : cual === "home" ? "HomeTimeline" : "Bookmarks"] = m[2];
+    out[cual === "likes" ? "Likes" : cual === "home" ? "HomeTimeline" : cual === "siguiendo" ? "HomeLatest" : "Bookmarks"] = m[2];
     return out;
   }
   if (/^[A-Za-z0-9_-]{10,60}$/.test(manual)) return { Bookmarks: manual };
@@ -490,7 +521,8 @@ function idsConsulta() {
     Bookmarks: ops.Bookmarks || SEMILLA_BOOKMARKS,
     HomeTimeline: ops.HomeTimeline || SEMILLA_HOME,
     Search: ops.Search || SEMILLA_SEARCH,
-    Likes: ops.Likes || SEMILLA_LIKES
+    Likes: ops.Likes || SEMILLA_LIKES,
+    HomeLatest: ops.HomeLatest || ""
   };
 }
 
@@ -539,7 +571,7 @@ var ultimaBusqueda = { at: 0, ids: null };
 async function descubrirIds() {
   var enfriar = ultimaBusqueda.ids && ultimaBusqueda.ids.Likes ? 90000 : 20000;
   if (ultimaBusqueda.ids && Date.now() - ultimaBusqueda.at < enfriar) return ultimaBusqueda.ids;
-  var hallados = { Bookmarks: "", HomeTimeline: "", Search: "", Likes: "" };
+  var hallados = { Bookmarks: "", HomeTimeline: "", Search: "", Likes: "", HomeLatest: "" };
   var inicio = Date.now();
 
   var html = "";
@@ -551,8 +583,8 @@ async function descubrirIds() {
   }
 
   function escanear(texto) {
-    var ids = ["Bookmarks", "HomeTimeline", "SearchTimeline", "LikesTimeline", "Likes"];
-    var destinos = ["Bookmarks", "HomeTimeline", "Search", "Likes", "Likes"];
+    var ids = ["Bookmarks", "HomeTimeline", "SearchTimeline", "LikesTimeline", "Likes", "HomeLatestTimeline"];
+    var destinos = ["Bookmarks", "HomeTimeline", "Search", "Likes", "Likes", "HomeLatest"];
     for (var k = 0; k < ids.length; k++) {
       var id = buscarOperacionEn(texto, ids[k]);
       if (id && !hallados[destinos[k]]) hallados[destinos[k]] = id;
@@ -576,7 +608,7 @@ async function descubrirIds() {
       cuerpos.push(cuerpo);
       escanear(cuerpo);
     } catch (e) { continue; }
-    if (hallados.Bookmarks && hallados.HomeTimeline && hallados.Search && hallados.Likes) break;
+    if (hallados.Bookmarks && hallados.HomeTimeline && hallados.Search && hallados.Likes && hallados.HomeLatest) break;
   }
 
   // 2) X sacó algunas consultas de main: viven en paquetes que la página
@@ -605,20 +637,22 @@ async function descubrirIds() {
           escanear(rp.text());
         } catch (e) { continue; }
       }
-      if (hallados.Bookmarks && hallados.HomeTimeline && hallados.Search && hallados.Likes) break;
+      if (hallados.Bookmarks && hallados.HomeTimeline && hallados.Search && hallados.Likes && hallados.HomeLatest) break;
     }
   }
 
-  if (hallados.Bookmarks || hallados.HomeTimeline || hallados.Search) {
+  if (hallados.Bookmarks || hallados.HomeTimeline || hallados.Search || hallados.HomeLatest) {
     try {
       var prev = opsGuardadas() || {};
       if (hallados.Bookmarks) prev.Bookmarks = hallados.Bookmarks;
       if (hallados.HomeTimeline) prev.HomeTimeline = hallados.HomeTimeline;
       if (hallados.Search) prev.Search = hallados.Search;
       if (hallados.Likes) prev.Likes = hallados.Likes;
+      if (hallados.HomeLatest) prev.HomeLatest = hallados.HomeLatest;
       kino.storage.set(OPS_KEY, JSON.stringify({
         Bookmarks: prev.Bookmarks || "", HomeTimeline: prev.HomeTimeline || "",
-        Search: prev.Search || "", Likes: prev.Likes || "", at: Date.now()
+        Search: prev.Search || "", Likes: prev.Likes || "", HomeLatest: prev.HomeLatest || "",
+        at: Date.now()
       }), { ttlMs: 7 * 24 * 60 * 60 * 1000 });
     } catch (e) { /* sin caché igual sirve para esta llamada */ }
   }
@@ -676,7 +710,7 @@ async function paginaDe(nombre, id, cursor, opciones) {
           "En tu computador abre x.com con F12 ▸ Red, busca la petición «" + nombre + "» y copia " +
           "el identificador de la dirección /i/api/graphql/…/" + nombre +
           "; pégalo en Ajustes ▸ Xjing ▸ Identificador de la API (con el prefijo " +
-          (nombre === "Bookmarks" ? "bookmarks:" : nombre === "Likes" ? "likes:" : "home:") + ")."
+          (nombre === "Bookmarks" ? "bookmarks:" : nombre === "Likes" ? "likes:" : nombre === "HomeLatestTimeline" ? "siguiendo:" : "home:") + ")."
       });
     }
     falloEstado(r.status, nombre);
@@ -697,6 +731,16 @@ function paginaGuardados(cursor, opciones) {
 
 function paginaInicio(cursor, opciones) {
   return paginaDe("HomeTimeline", idInicio(), cursor, opciones);
+}
+
+function paginaSiguiendo(cursor, opciones) {
+  var idS = idsConsulta().HomeLatest;
+  if (!idS) {
+    return Promise.reject(kino.error("unavailable", "HomeLatestTimeline sin id", {
+      userMessage: "Xjing aún no tiene el identificador de «Siguiendo»: aparece cuando el descubridor lo encuentra o cuando pegas «siguiendo:código» en Ajustes ▸ Xjing ▸ Identificador de la API."
+    }));
+  }
+  return paginaDe("HomeLatestTimeline", idS, cursor, opciones);
 }
 
 // Me gusta (LikesTimeline). Sin identificador NO se descubre en línea aquí
@@ -1237,8 +1281,20 @@ function guardarCatalogo(cat) {
   }
 }
 
+// (0.4.14) Cola de escritura diferida: el job parsea varias páginas y cada
+// paginaAItems sumaba su lote reescribiendo el catálogo ENTERO (hasta 220000
+// caracteres por escritura) — el tope de 256 KB por corrida se agotaba a la
+// mitad y la despensa se quedaba sin guardar (log 03:11:28: «storageSet
+// refused» tras el catálogo). El job activa la cola, guarda la despensa y
+// escribe el catálogo UNA sola vez al final, con todo junto.
+var catalogoAplazado = null;
+
 function sumarCatalogo(items) {
   try {
+    if (catalogoAplazado) {
+      for (var zA = 0; zA < items.length; zA++) catalogoAplazado.push(items[zA]);
+      return;
+    }
     var cat = leerCatalogo();
     var indice = {};
     for (var i = 0; i < cat.items.length; i++) indice[cat.items[i].id] = true;
@@ -1779,7 +1835,10 @@ function aItemsDeCarrusel(items, limite) {
 function leerPantalla() {
   try {
     var p = JSON.parse(kino.storage.get(PANTALLA_KEY) || "null");
-    if (p && Array.isArray(p.inicio) && Array.isArray(p.guardados)) return p;
+    if (p && Array.isArray(p.inicio) && Array.isArray(p.guardados)) {
+      if (!Array.isArray(p.siguiendo)) p.siguiendo = [];
+      return p;
+    }
   } catch (e) { /* despensa vacía */ }
   return null;
 }
@@ -1794,6 +1853,7 @@ function guardarPantalla(data) {
       inicio: (data.inicio || []).slice(0, 80),
       guardados: (data.guardados || []).slice(0, 80),
       gustan: (data.gustan || []).slice(0, 80),
+      siguiendo: (data.siguiendo || []).slice(0, 80),
       busqueda: (data.busqueda || []).slice(0, 80),
       fotos: (data.fotos || []).slice(0, 120),
       likesSinId: data.likesSinId === true,
@@ -1808,7 +1868,7 @@ function guardarPantalla(data) {
 async function cargarPantalla(conGustan, previa) {
   var data = {
     cuenta: cuentaGuardada(),
-    inicio: [], guardados: [], gustan: [], fotos: [], diag: [], likesSinId: false
+    inicio: [], guardados: [], gustan: [], siguiendo: [], fotos: [], diag: [], likesSinId: false
   };
   if (!conSesion()) {
     data.fotos = fotosDelCatalogo(120);
@@ -1818,19 +1878,22 @@ async function cargarPantalla(conGustan, previa) {
   if (previa) {
     data.inicio = previa.inicio || [];
     data.guardados = previa.guardados || [];
+    data.siguiendo = previa.siguiendo || [];
     data.fotos = previa.fotos || [];
     if (previa.cuenta) data.cuenta = previa.cuenta;
   }
   var pedirTodo = !(previa && previa.inicio && previa.guardados);
+  var idSig = idsConsulta().HomeLatest;
   var colas = await Promise.allSettled(pedirTodo ? [
     paginaInicio(null, { count: 20, timeoutMs: 9000 }),
     paginaGuardados(null, { count: 20, timeoutMs: 9000 }),
+    idSig ? paginaSiguiendo(null, { count: 20, timeoutMs: 9000 }) : Promise.resolve(null),
     conGustan === true ? paginaMeGusta(null, { count: 20, timeoutMs: 9000 }) : Promise.resolve(null)
   ] : [
     conGustan === true ? paginaMeGusta(null, { count: 20, timeoutMs: 9000 }) : Promise.resolve(null)
   ]);
-  var fuentes = pedirTodo ? ["HomeTimeline", "Bookmarks", "Likes"] : ["Likes"];
-  var claves = pedirTodo ? ["inicio", "guardados", "gustan"] : ["gustan"];
+  var fuentes = pedirTodo ? ["HomeTimeline", "Bookmarks", "HomeLatestTimeline", "Likes"] : ["Likes"];
+  var claves = pedirTodo ? ["inicio", "guardados", "siguiendo", "gustan"] : ["gustan"];
   for (var i = 0; i < colas.length; i++) {
     if (colas[i].status !== "fulfilled" || !colas[i].value) {
       if (colas[i].status === "rejected") data.diag.push(claves[i] + ": " + ((colas[i].reason && colas[i].reason.code) || "?"));
@@ -1865,7 +1928,7 @@ async function cargarPantalla(conGustan, previa) {
 function pantallaVacia() {
   return {
     cuenta: cuentaGuardada(),
-    inicio: [], guardados: [], gustan: [], fotos: fotosDelCatalogo(120), diag: [], likesSinId: !idsConsulta().Likes
+    inicio: [], guardados: [], gustan: [], siguiendo: [], fotos: fotosDelCatalogo(120), diag: [], likesSinId: !idsConsulta().Likes
   };
 }
 
@@ -2018,6 +2081,7 @@ function pestañaCuenta(d) {
 function pestañaInicio(d) {
   var kids = [];
   var rieles = 0;
+  if (d.siguiendo && d.siguiendo.length) { kids.push({ type: "titleRail", title: "Siguiendo de X", items: aItemsDeCarrusel(d.siguiendo), ref: "fw", key: "rail-fw" }); rieles++; }
   if (d.inicio.length) { kids.push({ type: "titleRail", title: "Inicio de X", items: aItemsDeCarrusel(d.inicio), ref: "tl", key: "rail-i" }); rieles++; }
   if (d.guardados.length) { kids.push({ type: "titleRail", title: "Elementos guardados", items: aItemsDeCarrusel(d.guardados), ref: "bm", key: "rail-g" }); rieles++; }
   if (d.gustan.length) { kids.push({ type: "titleRail", title: "Me gusta", items: aItemsDeCarrusel(d.gustan), ref: "lk", key: "rail-m" }); rieles++; }
@@ -2162,9 +2226,12 @@ async function eventoReal(ev) {
     var handleV = "";
     if (!porBusqueda) {
       try { handleV = await quienSoy(null, 6000) || ""; } catch (errQ) { handleV = ""; }
-      // (0.4.7) sin respaldo en la cuenta GUARDADA: estaba envenenada (0.4.2)
-      // y la ventana abría los Me gusta de un @ajeno. Si X no dice quién es
-      // la persona, la ventana abre X normal y ella navega a SUS Me gusta.
+      // (0.4.7 → 0.4.14) La cuenta guardada ya SOLO nace de caminos
+      // verificados (inicio de sesión, Confirmar mi cuenta por contenido,
+      // URL /<handle>/likes de verdad): con ella la ventana ABRE DIRECTO en
+      // los Me gusta propios. Si llegara a estar mal, el título de la página
+      // («(@cuenta)») lo delata abajo y NADA se guarda.
+      if (!handleV) handleV = cuentaGuardada();
     }
     if (!conSesion()) {
       return { state: { vista: null, tab: tabV }, toast: { text: "Primero inicia sesión en Ajustes ▸ Xjing.", role: "error" } };
@@ -2239,6 +2306,20 @@ async function eventoReal(ev) {
           : { text: "La página no traía vídeos: espera a que se vean dentro de la ventana." }
       };
     }
+    // (0.4.14) ¿La página donde quedó la ventana es de verdad TUYA? El inicio
+    // de X («Historia / X») también trae vídeos: guardarlos como «Me gusta»
+    // era un error silencioso (log 02:12 y 03:10: el Listo se dio con el
+    // inicio en pantalla). Sin «(@cuenta)» en el título ni /likes en la
+    // dirección, NADA se guarda y se guía el camino.
+    var mTw = /\(@([A-Za-z0-9_]{1,15})\)/.exec(tituloV);
+    if (handleV && mTw && mTw[1] && mTw[1].toLowerCase() !== String(handleV).toLowerCase()) {
+      kino.log("ventana: Me gusta de otra cuenta", mTw[1], "esperado", handleV);
+      return { state: { vista: null, tab: "favoritos" }, toast: { text: "La ventana quedó en los Me gusta de @" + mTw[1] + ", que no parecen los tuyos: entra con tu foto (arriba a la izquierda) ▸ Perfil ▸ Me gusta y toca Listo ahí.", role: "warning" } };
+    }
+    if (!mTw && urlV.indexOf("/likes") < 0) {
+      kino.log("ventana: sin tus Me gusta en pantalla", urlV || "(sin dirección)", String(tituloV).slice(0, 40));
+      return { state: { vista: null, tab: "favoritos" }, toast: { text: vids.length ? "La ventana quedó en el inicio de X: eso no se guarda como Me gusta. Entra con tu foto (arriba a la izquierda) ▸ Perfil ▸ pestaña Me gusta, espera a que se vean los vídeos y toca Listo ahí." : "No llegaste a TUS Me gusta: dentro de la ventana, tu foto (arriba a la izquierda) ▸ Perfil ▸ pestaña Me gusta, espera a que se vean y toca Listo ahí.", role: "warning" } };
+    }
     if (!vids.length) {
       // La página no trajo vídeos: se conserva el Me gusta que ya había.
       // (0.4.13) Si traía FOTOS, se lo decimos: esas quedan en la pestaña
@@ -2253,6 +2334,12 @@ async function eventoReal(ev) {
     if (mG && mG[1] && mG[1] !== dV.cuenta) {
       recordarCuenta(mG[1]);
       dV.cuenta = mG[1];
+    }
+    if (!mG && mTw && mTw[1] && mTw[1] !== dV.cuenta) {
+      // (0.4.14) La página decía «(@cuenta)» aunque la dirección quedara
+      // congelada en la última recarga completa (lección 0.4.12).
+      recordarCuenta(mTw[1]);
+      dV.cuenta = mTw[1];
     }
     dV.gustan = vids;
     dV.gustanCargado = true;
@@ -2468,18 +2555,20 @@ export async function screenEvent(ev) {
 
 export async function job(ctx) {
   if (!cadenaCookies() || !conSesion()) return;
+  var idSigJ = idsConsulta().HomeLatest;
   var colas = await Promise.allSettled([
     paginaInicio(null, { count: 40, timeoutMs: 9000 }),
     paginaGuardados(null, { count: 40, timeoutMs: 9000 }),
+    idSigJ ? paginaSiguiendo(null, { count: 40, timeoutMs: 9000 }) : Promise.resolve(null),
     paginaMeGusta(null, { count: 40, timeoutMs: 9000 })
   ]);
-  var fuentes = ["HomeTimeline", "Bookmarks", "Likes"];
-  var clavesJ = ["inicio", "guardados", "gustan"];
+  var fuentes = ["HomeTimeline", "Bookmarks", "HomeLatestTimeline", "Likes"];
+  var clavesJ = ["inicio", "guardados", "siguiendo", "gustan"];
   var dataJ = {
     cuenta: cuentaGuardada(),
-    inicio: [], guardados: [], gustan: [], fotos: fotosDelCatalogo(120),
+    inicio: [], guardados: [], gustan: [], siguiendo: [], fotos: fotosDelCatalogo(120),
     diag: [], likesSinId: !idsConsulta().Likes || likesEnPausa(),
-    gustanCargado: colas[2].status === "fulfilled" && !!colas[2].value
+    gustanCargado: colas[3].status === "fulfilled" && !!colas[3].value
   };
   // Los Me gusta de la ventana también sobreviven al trabajo de fondo.
   var recuerdoJ = leerPantalla();
@@ -2487,17 +2576,30 @@ export async function job(ctx) {
     dataJ.gustan = recuerdoJ.gustan;
     dataJ.gustanCargado = true;
   }
+  // (0.4.14) Presupuesto de escritura del job (256 KB por corrida): la
+  // despensa PRIMERO y el catálogo UNA sola vez al final, con todo el lote
+  // junto. Antes cada página reescribía el catálogo entero y la corrida se
+  // quedaba sin presupuesto a la mitad (log 03:11:28).
+  catalogoAplazado = [];
   var total = 0;
-  for (var i = 0; i < colas.length; i++) {
-    if (colas[i].status !== "fulfilled" || !colas[i].value) continue;
-    try {
-      var leida = paginaAItems(colas[i].value, fuentes[i]);
-      dataJ[clavesJ[i]] = soloVideos(leida.items).slice(0, 20);
-      total += leida.items.length;
-    } catch (e) {
-      kino.log("job:", e && e.code);
+  try {
+    for (var i = 0; i < colas.length; i++) {
+      if (colas[i].status !== "fulfilled" || !colas[i].value) continue;
+      try {
+        var leida = paginaAItems(colas[i].value, fuentes[i]);
+        dataJ[clavesJ[i]] = soloVideos(leida.items).slice(0, 20);
+        total += leida.items.length;
+      } catch (e) {
+        kino.log("job:", e && e.code);
+      }
     }
+    guardarPantalla(dataJ);
+    var loteJ = catalogoAplazado;
+    catalogoAplazado = null;
+    if (loteJ.length) sumarCatalogo(loteJ);
+  } finally {
+    catalogoAplazado = null;
   }
-  guardarPantalla(dataJ);
   kino.log("job:", total + " títulos al día");
 }
+
