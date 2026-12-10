@@ -32,6 +32,25 @@
 //     no dice quién es la persona, la ventana abre X normal y ella navega
 //     a SUS Me gusta (foto ▸ Perfil ▸ Me gusta).
 //
+// Cambios 0.4.12 (capturas 16:27-16:30 + log, 0.4.11: la persona llegó a la
+// pestaña Me gusta de la «Historia» de X y la ventana ni se cerró sola ni
+// tenía botón Listo; cerró con la X y el log dijo «closed x.com/home»):
+//   · CAUSA RAÍZ confirmada: X navega POR DENTRO (SPA) y la dirección que
+//     Kino ve queda CONGELADA en la última recarga completa — por eso el
+//     doneWhen.urlMatches jamás dispara y, peor, su sola presencia hace que
+//     Kino NO dibuje el botón Listo (la 14:28 lo probó: «done /explore» con
+//     la ventana de búsqueda, que no lleva doneWhen, y el html que trajo
+//     era la página ACTUAL tras navegar dentro).
+//   · Fuera el doneWhen de las dos ventanas de Me gusta: el botón Listo
+//     VUELVE (como en la 0.4.8, donde sí apareció).
+//   · La identidad ahora se lee del CONTENIDO: el título de un perfil trae
+//     «(@cuenta)» y TU perfil trae «Editar perfil» (el ajeno, «Seguir»).
+//     La URL con /<handle>/likes sigue valiendo si Kino sí la trae. El
+//     cierre con la X (sin contenido) sigue quitando la cuenta guardada.
+//   · Avisos sin promesa de auto-cierre; guías hacia «tu foto ▸ Perfil».
+//   · La ventana de LOGIN no se toca: su doneWhen es de COOKIES
+//     (doneWhen.cookies) y ese sí funciona en el teléfono.
+//
 // Cambios 0.4.11 (log 14:18:26, 0.4.10: «ventana: closed
 // https://x.com/home» — el Registro nuevo funcionó a la primera: la ventana
 // se cerró estando en el INICIO de X, no en los Me gusta; la persona inició
@@ -1930,7 +1949,7 @@ function pestañaFavoritos(d) {
     });
   }
   kids.push({ type: "ElevatedButton", key: "gustanVentanaBtn", labelText: "Traer Me gusta por la ventana", icon: "open_in_new", onPressed: { event: "gustanVentana", timeoutMs: 30000 } });
-  kids.push({ type: "Text", text: "X niega a las apps la lista de Me gusta por su API sellada; la ventana abre tu cuenta en la web de X: espera a que se vean los vídeos: al llegar a ellos la ventana se cierra sola (si no, toca Listo) y Xjing los lee de esa misma página.", style: "caption" });
+  kids.push({ type: "Text", text: "X niega a las apps la lista de Me gusta por su API sellada; la ventana abre tu cuenta en la web de X: espera a que se vean los vídeos: espera a que se vean los vídeos y toca Listo, y Xjing los lee de esa misma página.", style: "caption" });
   kids.push({ type: "TextButton", key: "recargarFav", labelText: "Recargar", icon: "refresh", onPressed: { event: "recargar" } });
   return kids;
 }
@@ -1949,7 +1968,7 @@ function pestañaCuenta(d) {
     kids.push({ type: "Text", text: "Sesión puesta · cuenta por confirmar", style: "h4" });
     kids.push({
       type: "Text",
-      text: "Xjing tiene tu sesión, pero X no confirmó todavía QUIÉN eres: el nombre que antes aparecía aquí era el último autor de tus vídeos, no tu cuenta. Toca el botón y, en la ventana, ve hasta TUS Me gusta (foto ▸ Perfil ▸ Me gusta): la ventana se cierra sola; si no, toca Listo ahí mismo.",
+      text: "Xjing tiene tu sesión, pero X no confirmó todavía QUIÉN eres: el nombre que antes aparecía aquí era el último autor de tus vídeos, no tu cuenta. Toca el botón y, en la ventana, ve hasta TUS Me gusta (foto ▸ Perfil ▸ Me gusta) y toca Listo ahí mismo.",
       style: "caption"
     });
     kids.push({ type: "TextButton", key: "confirmarCuentaBtn", labelText: "Confirmar mi cuenta", icon: "verified", onPressed: { event: "confirmarCuenta", timeoutMs: 30000 } });
@@ -2143,7 +2162,6 @@ async function eventoReal(ev) {
         url: X + "/",
         title: "Ve a TUS Me gusta: foto ▸ Perfil ▸ Me gusta; luego Listo",
         collect: { html: true, finalUrl: true },
-        doneWhen: { urlMatches: "https://x.com/*/likes*" },
         userAgent: "browser",
         timeoutMs: 600000
       };
@@ -2178,7 +2196,7 @@ async function eventoReal(ev) {
     }
     var urlV = resV.finalUrl ? String(resV.finalUrl).split("?")[0].split("#")[0] : "";
     if (/i\/flow\/login/.test(urlV)) {
-      return { state: { vista: null, tab: tabV }, toast: { text: "La ventana llegó sin tu sesión: toca «Iniciar sesión» dentro de la ventana, entra a TU cuenta, ve a tus Me gusta: la ventana se cierra sola; si no, toca Listo.", role: "warning" } };
+      return { state: { vista: null, tab: tabV }, toast: { text: "La ventana llegó sin tu sesión: toca «Iniciar sesión» dentro de la ventana, entra a TU cuenta, ve a tus Me gusta y toca Listo.", role: "warning" } };
     }
     var estadoV = estadoInicialDe(resV.html);
     var leidosV = estadoV ? itemsDeEstado(estadoV) : { items: [] };
@@ -2225,7 +2243,6 @@ async function eventoReal(ev) {
           url: X + "/home",
           title: "Llega a TUS Me gusta: foto ▸ Perfil ▸ Me gusta; luego Listo",
           collect: { html: true, finalUrl: true },
-          doneWhen: { urlMatches: "https://x.com/*/likes*" },
           userAgent: "browser",
           timeoutMs: 600000
         });
@@ -2233,21 +2250,29 @@ async function eventoReal(ev) {
         if (/i\/flow\/login/.test(urlC)) {
           return { state: { vista: null, tab: "cuenta" }, toast: { text: "La ventana llegó sin tu sesión: toca «Iniciar sesión» dentro de la ventana, entra a TU cuenta y vuelve a intentar.", role: "warning" } };
         }
+        // (0.4.12) La dirección de la ventana se QUEDA CONGELADA en la última
+        // recarga completa: X navega por dentro y Kino no ve esos cambios
+        // (log 16:29:37: «closed x.com/home» ESTANDO en los Me gusta). La
+        // palabra final la tiene el CONTENIDO de la página: el título de un
+        // perfil trae «(@cuenta)» y TU perfil trae «Editar perfil» (el de
+        // los demás trae «Seguir»). La URL solo se usa si Kino sí la trajo.
+        var htmlC = resC && typeof resC.html === "string" ? resC.html : "";
+        var tituloC = htmlC ? ((/<title[^>]*>([^<]*)<\/title>/i.exec(htmlC) || [])[1] || "") : "";
         var mC = /x\.com\/(?:i\/u\/\d+\/)?@?([A-Za-z0-9_]{1,15})\/likes\/?$/.exec(urlC);
+        var mT = /\(@([A-Za-z0-9_]{1,15})\)/.exec(tituloC);
+        var propioC = htmlC.indexOf("Editar perfil") >= 0 || htmlC.indexOf("Edit profile") >= 0;
         if (mC && mC[1]) realC = mC[1];
-        else if (urlC && /\/likes(\/|$)/.test(urlC)) {
-          // (0.4.11) La dirección SÍ es de Me gusta (trae /likes) pero no
-          // lleva el @ delante: es la nueva página «Historia» de X (tabs
-          // Guardados/Me gusta). Ahí la identidad no viaja en la URL — y el
-          // verify_credentials ya fracasó antes de abrir la ventana — así
-          // que se guía a la persona por el camino largo, donde la dirección
-          // SÍ trae el @ (x.com/<handle>/likes).
-          kino.log("ventana: Me gusta sin @ en la dirección", urlC);
-          return { state: { vista: null, tab: "cuenta" }, toast: { text: "Estabas en tus Me gusta, pero esa página no dice tu @ en la dirección: entra por tu foto ▸ Perfil ▸ Me gusta y toca Listo ahí.", role: "warning" } };
+        else if (mT && mT[1] && propioC) {
+          kino.log("ventana: perfil propio en pantalla", mT[1], urlC || "(dirección congelada)");
+          realC = mT[1];
         }
-        else if (urlC) {
-          kino.log("ventana: no eran los Me gusta", urlC);
-          return { state: { vista: null, tab: "cuenta" }, toast: { text: "Lo que quedó abierto en la ventana no eran tus Me gusta: llega hasta TUS Me gusta (tu foto ▸ Perfil ▸ Me gusta) y toca Listo ahí mismo.", role: "warning" } };
+        else if (mT && mT[1]) {
+          kino.log("ventana: perfil ajeno", mT[1], urlC);
+          return { state: { vista: null, tab: "cuenta" }, toast: { text: "La ventana quedó en el perfil de @" + mT[1] + ", que no parece el tuyo: entra con tu foto (arriba a la izquierda) ▸ Perfil y toca Listo ahí.", role: "warning" } };
+        }
+        else if (htmlC) {
+          kino.log("ventana: sin tu perfil en pantalla", urlC || "(sin dirección)", tituloC.slice(0, 40));
+          return { state: { vista: null, tab: "cuenta" }, toast: { text: "No vi TU perfil en la ventana: entra con tu foto (arriba a la izquierda) ▸ Perfil ▸ Me gusta y toca Listo ahí.", role: "warning" } };
         }
       } catch (errW) {
         kino.log("confirmar: ventana falló", errW && errW.code);
