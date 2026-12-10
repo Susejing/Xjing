@@ -123,7 +123,7 @@
     {
       "key": "calidad",
       "label": "Calidad del video",
-      "labelEn": "Video qua\nlity",
+      "labelEn": "Video quality",
       "type": "select",
       "default": "auto",
       "options": [
