@@ -1,7 +1,7 @@
 {
   "id": "xjing",
   "name": "Xjing",
-  "version": "0.4.14",
+  "version": "0.4.15",
   "apiVersion": 20,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -162,5 +162,9 @@
       "labelEn": "Clear cache and catalog",
       "type": "action"
     }
-  ]
+  ],
+  "signature": {
+    "authorKey": "be399eb52081ebfee672d8dc768ee2ddb3c141a0fd55f8238c8c2290add57e7a",
+    "value": "471e23def09dc11d08fc0987fdf2063de1a4a77d1a1fe898d6c2c5999736b64f361186e18fb52767518d412e36fde06696e14c450bb02b3925c8cbd280e0ff0b"
+  }
 }
