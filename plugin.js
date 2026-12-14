@@ -1485,3 +1485,1120 @@ export async function action(clave) {
     var resultado;
     try {
       resultado = await navegador.open({
+        url: X + "/i/flow/login?redirect_after_login=%2Fi%2Fbookmarks",
+        title: "Iniciar sesión en X",
+        doneWhen: { cookies: ["auth_token", "ct0"] },
+        collect: {
+          cookies: ["auth_token", "ct0"],
+          storeAs: { setting: "cookies", format: "header" }
+        },
+        userAgent: "browser",
+        timeoutMs: 600000
+      });
+    } catch (e) {
+      var code = e && e.code ? e.code : "";
+      if (code === "busy") return { message: "Ya hay una ventana abierta. Ciérrala y vuelve a intentar." };
+      if (code === "unavailable") return { message: "Este aparato no puede abrir la ventana. Pega tus cookies a mano." };
+      return { message: "No se pudo abrir la ventana de X. Pega tus cookies a mano." };
+    }
+    if (resultado && resultado.status === "done" && resultado.stored) {
+      try {
+        kino.storage.remove(ACCOUNT_KEY);
+        kino.storage.remove(OPS_KEY);
+      } catch (e) { /* sin caché igual funciona */ }
+      return { message: "Sesión de X vinculada. Abre Inicio para ver tus guardados." };
+    }
+    if (resultado && resultado.status === "closed") return { message: "La ventana se cerró sin vincular la cuenta." };
+    return { message: "No se vinculó la cuenta. Pega tus cookies a mano si el problema sigue." };
+  }
+
+  if (clave === "logout") {
+    try { kino.cookies.clear(); } catch (e) { /* algunos aparatos no lo tienen */ }
+    kino.storage.remove(ACCOUNT_KEY);
+    kino.storage.remove(MEDIA_KEY);
+    kino.storage.remove(CATALOG_KEY);
+    return { message: "Sesión de X cerrada en este plugin.", clearSettings: ["cookies"] };
+  }
+
+  if (clave === "limpiar") {
+    kino.storage.remove(MEDIA_KEY);
+    kino.storage.remove(CATALOG_KEY);
+    return { message: "Caché y catálogo vaciados: se vuelve a leer de X." };
+  }
+
+  return null;
+}
+
+export async function validateSettings(valores) {
+  var cruda = valores && typeof valores.cookies === "string" ? valores.cookies.trim() : "";
+  if (!cruda) return null;
+  if (!/auth_token\s*=/.test(cruda)) {
+    return { cookies: "Faltan las cookies: pega auth_token=… y ct0=…" };
+  }
+  if (!/ct0\s*=/.test(cruda)) {
+    return { cookies: "Falta ct0: copia también esa cookie de x.com" };
+  }
+  try {
+    await quienSoy(cruda.replace(/^cookie\s*:\s*/i, "").replace(/[\r\n\t]+/g, " "), 8000);
+  } catch (e) {
+    if (e && e.code === "auth_required") {
+      return { cookies: "X no aceptó esa sesión: inicia sesión otra vez" };
+    }
+    // verify_credentials (v1.1) está retirándose: si X no contesta bien NO se
+    // rechaza la sesión pegada a mano — settingsStatus ya tiene respaldo con
+    // el catálogo y las filas guían si la sesión de verdad está muerta.
+    return null;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Home: Inicio y Guardados, cada uno por su lado (si un caudal falla, el otro
+// sigue: con Promise.allSettled ninguno tumba al compañero).
+// Kino espera el ARREGLO de filas directo (así lo devuelven la plantilla
+// archive y el fork): un objeto { rows: … } lo lee como «sin catálogos».
+// ---------------------------------------------------------------------------
+
+export async function home() {
+  var handle = cuentaGuardada();
+
+  if (!conSesion()) {
+    // Sin sesión no se tumba el Inicio con un error: se guía a la persona.
+    return [{
+      id: "sin-sesion",
+      title: "Inicia sesión en Ajustes ▸ Xjing ▸ Iniciar sesión en X",
+      ref: "bm",
+      genre: "entretenimiento",
+      items: []
+    }];
+  }
+
+  // Fila de Xjing blindada (la lección de los esqueletos, aplicada del todo):
+  // el Inicio de Kino JAMÁS espera la red. Sirve lo que el teléfono recuerda
+  // (la despensa que guarda la pantalla y que refresca el trabajo de fondo
+  // cada hora, donde Kino sí corta los tiempos). Sin recuerdo, guía.
+  var recuerdo = leerPantalla();
+  if (!recuerdo) {
+    return [{
+      id: "sin-datos",
+      title: "Abre Xjing y toca Recargar para traer tus vídeos",
+      ref: "bm",
+      genre: "entretenimiento",
+      items: []
+    }];
+  }
+  return filasDesdePantalla(recuerdo, handle);
+}
+
+function filasDesdePantalla(p, handle) {
+  var filas = [];
+  if (p.inicio && p.inicio.length) {
+    filas.push({ id: "inicio", title: "Xjing · Inicio", ref: "tl", genre: "entretenimiento", items: p.inicio });
+  }
+  if (p.guardados && p.guardados.length) {
+    filas.push({
+      id: "guardados",
+      title: handle ? "Xjing · Guardados de @" + handle : "Xjing · Tus Elementos guardados",
+      ref: "bm",
+      genre: "entretenimiento",
+      items: p.guardados
+    });
+  }
+  if (p.gustan && p.gustan.length) {
+    filas.push({ id: "gustan", title: "Xjing · Me gusta", ref: "lk", genre: "entretenimiento", items: p.gustan });
+  }
+  if (!filas.length) {
+    filas.push({
+      id: "sin-datos",
+      title: "Abre Xjing y toca Recargar para traer tus vídeos",
+      ref: "bm",
+      genre: "entretenimiento",
+      items: []
+    });
+  }
+  return filas;
+}
+
+export async function browse(ref, cursor) {
+  exigirSesion();
+  var esInicio = ref === "tl" || ref === "inicio";
+  var esGuardados = ref === "bm" || ref === "guardados";
+  var esGustan = ref === "lk" || ref === "likes" || ref === "gustan";
+  var esBusqueda = ref === "bs" || ref === "busqueda";
+  if (!esInicio && !esGuardados && !esGustan && !esBusqueda) {
+    throw kino.error("not_found", "ref " + String(ref).slice(0, 40));
+  }
+  if (esBusqueda) {
+    // La búsqueda por la ventana vive en la despensa: el «Ver más» del riel
+    // «Búsqueda en X» la sirve sin una petición nueva a la API sellada.
+    var recuerdoB = leerPantalla();
+    return { items: soloVideos((recuerdoB && recuerdoB.busqueda) || []) };
+  }
+  var fuente = esInicio ? "HomeTimeline" : esGuardados ? "Bookmarks" : "Likes";
+  // Una página de X trae pocas publicaciones con vídeo: se juntan hasta 3
+  // páginas para que «Ver más» siempre traiga una ración decente.
+  var items = [];
+  var vistos = {};
+  var siguiente = cursor || null;
+  for (var vuelta = 0; vuelta < 3; vuelta++) {
+    var pag = esInicio
+      ? await paginaInicio(siguiente, { count: 40, timeoutMs: 14000 })
+      : esGuardados
+        ? await paginaGuardados(siguiente, { count: 40, timeoutMs: 14000 })
+        : await paginaMeGusta(siguiente, { count: 40, timeoutMs: 14000 });
+    if (!pag) {
+      throw kino.error("not_found", "likes sin id", {
+        userMessage: "Xjing todavía no conoce el identificador de «Likes» de tu cuenta. " +
+          "Abre el Inicio del plugin y vuelve a entrar, o pega «likes:código» en Ajustes ▸ Xjing ▸ Identificador de la API."
+      });
+    }
+    var leida = paginaAItems(pag, fuente);
+    var deVideo = soloVideos(leida.items);
+    for (var j = 0; j < deVideo.length; j++) {
+      if (!vistos[deVideo[j].id]) { vistos[deVideo[j].id] = true; items.push(deVideo[j]); }
+    }
+    siguiente = leida.next || null;
+    if (!siguiente || items.length >= 15) break;
+  }
+  var out = { items: items };
+  if (siguiente) out.next = siguiente;
+  return out;
+}
+
+export async function search(query) {
+  var texto = query && typeof query.q === "string" ? query.q.trim() : "";
+  if (!texto) return [];
+  var palabras = texto.toLowerCase().split(/\s+/).filter(function (w) { return w.length > 0; });
+  if (!palabras.length) return [];
+
+  // Búsqueda REAL de X: SearchTimeline con tu sesión (id descubierto de su
+  // web). Sin id, o si X la rechaza, cae en la búsqueda local de abajo.
+  try {
+    if (conSesion()) {
+      var idBusqueda = idsConsulta().Search;
+      if (idBusqueda) {
+        // Solo vídeos nativos en la búsqueda general (truco del fork); si la
+        // persona ya escribió operadores (from:, lang:…), se respetan tal cual.
+        var consultaReal = /(^|\s)(from|to|since|until|min_faves|min_retweets|lang|filter|url|exclude|geocode):/i.test(texto)
+          ? texto
+          : texto + " filter:native_video";
+        var pagBusqueda = await paginaDe("SearchTimeline", idBusqueda, null, {
+          count: 40, timeoutMs: 14000, features: SEARCH_FEATURES, sinDescubrimiento: true, porPosto: true,
+          extra: { rawQuery: consultaReal, product: "Top", querySource: "typed_query" }
+        });
+        var leidaBusqueda = paginaAItems(pagBusqueda, "SearchTimeline");
+        var itemsBusqueda = soloVideos(leidaBusqueda.items);
+        if (itemsBusqueda.length) return itemsBusqueda;
+      }
+    }
+  } catch (e) {
+    kino.log("search:", e && e.code);
+  }
+
+  // Respaldo: búsqueda local sobre lo ya cargado.
+  var cat = leerCatalogo();
+  var out = [];
+  for (var i = 0; i < cat.items.length && out.length < 60; i++) {
+    var it = cat.items[i];
+    if (it.foto === true) continue; // las fotos esperan a «Fotos de X»
+    var paja = ((it.title || "") + " " + (it.overview || "") + " @" + (it.handle || "")).toLowerCase();
+    var si = true;
+    for (var j = 0; j < palabras.length; j++) {
+      if (paja.indexOf(palabras[j]) < 0) { si = false; break; }
+    }
+    if (si) out.push(it);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Reproducir: la URL SIEMPRE fresca (X renueva sus enlaces); la escalera es
+// sindicación pública → páginas con tu sesión → caché. Vídeo: mejor copia o
+// ahorro de datos según el ajuste.
+// ---------------------------------------------------------------------------
+
+export async function resolve(ref) {
+  exigirSesion();
+  var m = /^t:(\d{1,25}):(\d{1,2})$/.exec(String(ref || ""));
+  if (!m) throw kino.error("not_found", "ref " + String(ref).slice(0, 40));
+  var tuitId = m[1];
+  var indice = Number(m[2]);
+
+  var reg = null;
+  try {
+    reg = await buscarMedioFresco(tuitId, indice);
+  } catch (e) {
+    kino.log("fresco:", e && e.code);
+  }
+  if (!reg) reg = leerCacheMedios()[tuitId + ":" + indice];
+  if (!reg || (!reg.v && !reg.h && !reg.foto)) {
+    throw kino.error("not_found", "sin url para " + ref, {
+      userMessage: "Ese contenido ya no está disponible en X. Actualiza el Inicio y vuelve a intentar."
+    });
+  }
+
+  // Foto: se abre directamente (mime según su extensión).
+  if (reg.foto) {
+    var ext = (/\.(\w{3,4})(\?|$)/.exec(reg.foto) || [])[1] || "jpg";
+    var mime = ext === "png" ? "image/png" : ext === "gif" ? "image/gif" : "image/jpeg";
+    return { url: reg.foto + "?name=large", mime: mime };
+  }
+
+  var ahorro = ajuste("calidad") === "bajo";
+  var stream = null;
+  if (reg.v && reg.v.length) {
+    var elegida = ahorro ? reg.v[0] : reg.v[reg.v.length - 1];
+    stream = { url: elegida[1], mime: "video/mp4" };
+  } else if (reg.h) {
+    stream = { url: reg.h }; // HLS: sin mime, Kino lo reconoce por la dirección
+  }
+  if (!stream) throw kino.error("not_found", "sin copia reproducible");
+  if (reg.d) stream.durationMs = reg.d;
+  if (reg.v && reg.v.length > 1) {
+    var alternativas = [];
+    for (var i = reg.v.length - 1; i >= 0; i--) {
+      var candidata = reg.v[i];
+      if (candidata[1] === stream.url) continue;
+      alternativas.push({
+        url: candidata[1],
+        mime: "video/mp4",
+        label: candidata[2] ? candidata[2] + "p" : "Otra copia"
+      });
+      if (alternativas.length >= 4) break;
+    }
+    if (alternativas.length) stream.alternatives = alternativas;
+  }
+  return stream;
+}
+
+// ---------------------------------------------------------------------------
+// PANTALLA PROPIA (capability "screen", manifest screen): una app de cuatro
+// pestañas dentro de Kino, al estilo de las pantallas de Bilibili, AniJing y
+// Gallery.
+//   ▸ Inicio: carruseles de Inicio, Guardados y Me gusta (solo vídeos).
+//   ▸ Favoritos: los vídeos de los tuits con ❤ (Me gusta), con «Ver más».
+//   ▸ Fotos: la cuadrícula «Fotos de X» + el visor con zoom del truco de
+//     Gallery (AppBar con flecha, Anterior/Siguiente, swipe y «Guardar
+//     imagen» con share).
+//   ▸ Cuenta: quién entró, recargar, vaciar caché y cerrar sesión.
+// LECCIONES DE GALLERY APLICADAS:
+//   · Los items de rieles/grid son KinoItem y KinoItem EXIGE id: sin él Kino
+//     descarta cada item y el riel se pinta vacío (el Inicio en blanco).
+//   · onPressed/onTap SIEMPRE en forma de objeto { event: … }: el string
+//     plano no dispara el evento.
+//   · El evento «open» paga la red primero y nada más; catálogo y fotos del
+//     storage van al final.
+//   · screen y screenEvent son wrappers con try/catch que pintan el error
+//     real en pantalla (el «instrumento»): nunca una pantalla muda.
+// ---------------------------------------------------------------------------
+
+function limpiarId(valor) {
+  var limpio = String(valor || "").replace(/[^A-Za-z0-9._~-]/g, "").slice(0, 128);
+  return limpio || "it";
+}
+
+function fotosDelCatalogo(limite) {
+  var cat = leerCatalogo().items || [];
+  var out = [];
+  for (var i = 0; i < cat.length && out.length < (limite || 120); i++) {
+    var it = cat[i];
+    if (it && it.foto === true && it.poster) out.push(it);
+  }
+  return out;
+}
+
+// KinoItem: id OBLIGATORIO (^[A-Za-z0-9._~-]{1,128}$) + ref + title + kind.
+// Sin el id, Kino descarta el item y el carrusel sale vacío (0.2.0 en el
+// teléfono quedó así: Inicio en blanco con solo el botón Recargar).
+function aItemsDeCarrusel(items, limite) {
+  var out = [];
+  for (var i = 0; i < items.length && out.length < (limite || 20); i++) {
+    var it = items[i];
+    if (!it || !it.ref || !it.title) continue;
+    var limpio = { id: limpiarId(it.id || it.ref), ref: it.ref, title: it.title, kind: "movie" };
+    if (it.poster) limpio.poster = it.poster;
+    if (it.backdrop) limpio.backdrop = it.backdrop;
+    if (it.handle) limpio.subtitle = "@" + it.handle;
+    if (it.quality) limpio.quality = it.quality;
+    if (it.year) limpio.year = it.year;
+    out.push(limpio);
+  }
+  return out;
+}
+
+// Carga de datos de la pantalla. REGLA DE GALLERY: la red PRIMERO (tres
+// páginas en paralelo) y el catálogo del storage AL FINAL, jamás delante.
+// La «despensa» de la pantalla (lección Gallery 1.3.0): abrir la pantalla
+// JAMÁS espera la red; pinta al instante lo último guardado y la red queda
+// para el botón Recargar, la pestaña Favoritos y el trabajo de fondo.
+function leerPantalla() {
+  try {
+    var p = JSON.parse(kino.storage.get(PANTALLA_KEY) || "null");
+    if (p && Array.isArray(p.inicio) && Array.isArray(p.guardados)) {
+      if (!Array.isArray(p.siguiendo)) p.siguiendo = [];
+      return p;
+    }
+  } catch (e) { /* despensa vacía */ }
+  return null;
+}
+
+function guardarPantalla(data) {
+  try {
+    var chico = {
+      cuenta: data.cuenta || "",
+      // (0.4.13) 40 → 80: el recorte de la despensa era el tope real que se
+      // sentía en el buscador y en las filas. La despensa vive en
+      // almacenamiento (capability storageLarge), no en el parche de 64 KB.
+      inicio: (data.inicio || []).slice(0, 80),
+      guardados: (data.guardados || []).slice(0, 80),
+      gustan: (data.gustan || []).slice(0, 80),
+      siguiendo: (data.siguiendo || []).slice(0, 80),
+      busqueda: (data.busqueda || []).slice(0, 80),
+      fotos: (data.fotos || []).slice(0, 120),
+      likesSinId: data.likesSinId === true,
+      gustanCargado: data.gustanCargado === true,
+      delRecuerdo: data.delRecuerdo === true,
+      at: Date.now()
+    };
+    kino.storage.set(PANTALLA_KEY, JSON.stringify(chico));
+  } catch (e) { /* la pantalla vive sin recuerdo */ }
+}
+
+async function cargarPantalla(conGustan, previa) {
+  var data = {
+    cuenta: cuentaGuardada(),
+    inicio: [], guardados: [], gustan: [], siguiendo: [], fotos: [], diag: [], likesSinId: false
+  };
+  if (!conSesion()) {
+    data.fotos = fotosDelCatalogo(120);
+    return data;
+  }
+
+  if (previa) {
+    data.inicio = previa.inicio || [];
+    data.guardados = previa.guardados || [];
+    data.siguiendo = previa.siguiendo || [];
+    data.fotos = previa.fotos || [];
+    if (previa.cuenta) data.cuenta = previa.cuenta;
+  }
+  var pedirTodo = !(previa && previa.inicio && previa.guardados);
+  var idSig = idsConsulta().HomeLatest;
+  var colas = await Promise.allSettled(pedirTodo ? [
+    paginaInicio(null, { count: 20, timeoutMs: 9000 }),
+    paginaGuardados(null, { count: 20, timeoutMs: 9000 }),
+    idSig ? paginaSiguiendo(null, { count: 20, timeoutMs: 9000 }) : Promise.resolve(null),
+    conGustan === true ? paginaMeGusta(null, { count: 20, timeoutMs: 9000 }) : Promise.resolve(null)
+  ] : [
+    conGustan === true ? paginaMeGusta(null, { count: 20, timeoutMs: 9000 }) : Promise.resolve(null)
+  ]);
+  var fuentes = pedirTodo ? ["HomeTimeline", "Bookmarks", "HomeLatestTimeline", "Likes"] : ["Likes"];
+  var claves = pedirTodo ? ["inicio", "guardados", "siguiendo", "gustan"] : ["gustan"];
+  for (var i = 0; i < colas.length; i++) {
+    if (colas[i].status !== "fulfilled" || !colas[i].value) {
+      if (colas[i].status === "rejected") data.diag.push(claves[i] + ": " + ((colas[i].reason && colas[i].reason.code) || "?"));
+      continue;
+    }
+    try {
+      data[claves[i]] = soloVideos(paginaAItems(colas[i].value, fuentes[i]).items).slice(0, 20);
+      // X contestó pero sin vídeos (lista vacía o pura foto): dejarlo por
+      // escrito para no confundir «X no contesta» con «X contestó vacío».
+      if (!data[claves[i]].length) data.diag.push(claves[i] + ": X contestó sin vídeos en esta lista");
+    } catch (e) {
+      data.diag.push(claves[i] + ": " + (e && e.code || "?"));
+    }
+  }
+  // Los Me gusta traídos por la ventana (gustanVentana) sobreviven: la API
+  // sigue negando la lista y borrarlos del recuerdo sería castigar a quien
+  // ya los trajo. Solo «salir» o «limpiar» los borra de verdad.
+  if (!data.gustan.length) {
+    var recuerdoG = leerPantalla();
+    if (recuerdoG && recuerdoG.gustan && recuerdoG.gustan.length) {
+      data.gustan = recuerdoG.gustan;
+      data.gustanCargado = true;
+    }
+  }
+  data.gustanCargado = conGustan === true || !!(data.gustan && data.gustan.length);
+  data.likesSinId = !idsConsulta().Likes || likesEnPausa();
+  data.fotos = fotosDelCatalogo(120);
+  guardarPantalla(data);
+  return data;
+}
+
+function pantallaVacia() {
+  return {
+    cuenta: cuentaGuardada(),
+    inicio: [], guardados: [], gustan: [], siguiendo: [], fotos: fotosDelCatalogo(120), diag: [], likesSinId: !idsConsulta().Likes
+  };
+}
+
+// El visor de una foto (el truco de Gallery): AppBar con flecha de vuelta,
+// scroll con zoom (apiVersion 19), Anterior/Siguiente con vuelta circular
+// (botones y swipe) y «Guardar imagen» (share: Kino dibuja el nodo Image
+// marcado con la llave y abre la hoja de compartir del sistema).
+function pantallaFoto(s, d) {
+  var n = d.fotos.length;
+  var i = typeof s.vista === "number" ? ((s.vista % n) + n) % n : 0;
+  var foto = d.fotos[i];
+  var urlGrande = String(foto.poster || "").replace("?name=small", "?name=large");
+  return {
+    type: "Scaffold",
+    appBar: {
+      type: "AppBar",
+      mergeWithKinoBar: true,
+      dense: true,
+      title: "Foto " + (i + 1) + " de " + n,
+      leading: { type: "IconButton", icon: "arrow_back", labelText: "Volver", onPressed: { event: "cerrarFoto" } }
+    },
+    body: {
+      type: "SingleChildScrollView",
+      zoom: true,
+      children: [{
+        type: "Column",
+
+
+        gap: 10,
+        padding: 12,
+        onSwipeLeft: { event: "fotoNext" },
+
+        onSwipeRight: { event: "fotoPrev" },
+        children: [
+          { type: "Image", key: "shareImg", url: urlGrande, fit: "width" },
+          {
+            type: "Row", gap: 8, children: [
+              { type: "OutlinedButton", key: "prevFoto", labelText: "← Anterior", onPressed: { event: "fotoPrev" } },
+              { type: "OutlinedButton", key: "nextFoto", labelText: "Siguiente →", onPressed: { event: "fotoNext" } }
+            ]
+          },
+          { type: "ElevatedButton", key: "guardarFoto", labelText: "Guardar imagen en la galería", icon: "download", onPressed: { event: "shareImg" } },
+          { type: "TextButton", key: "cerrarFotoBtn", labelText: "Volver a la cuadrícula", onPressed: { event: "cerrarFoto" } }
+        ]
+      }]
+    }
+  };
+}
+
+function pestañaFotos(d) {
+
+  var kids = [
+
+    { type: "Text", text: "Fotos de X", style: "h4" },
+    { type: "Text", text: "Las fotos de tus Elementos guardados y de lo que te gusta. Toca una para verla grande, con zoom, pasar a la siguiente y guardarla.", style: "caption" }
+  ];
+  if (d.fotos.length) {
+    var cuadros = [];
+    for (var f = 0; f < d.fotos.length; f++) {
+      cuadros.push({
+        type: "Card",
+        flush: true,
+        onTap: { event: "openFoto", arg: String(f) },
+        children: [{ type: "Image", url: d.fotos[f].poster, aspect: "1:1", fit: "cover" }]
+      });
+    }
+    kids.push({ type: "GridView", columns: 3, children: cuadros });
+  } else {
+    kids.push({
+      type: "emptyState",
+      title: "Todavía no hay fotos",
+      text: "Toca «Traer más fotos»: Xjing camina tu Inicio y tus Elementos guardados y guarda aquí cada foto que vea.",
+      icon: "bookmark"
+    });
+  }
+  kids.push({ type: "TextButton", key: "masFotosCta", labelText: "Traer más fotos", icon: "refresh", onPressed: { event: "masFotos", timeoutMs: 30000 } });
+  return kids;
+}
+
+function pestañaFavoritos(d) {
+  var kids = [
+    { type: "Text", text: "Mis vídeos favoritos", style: "h4" },
+    { type: "Text", text: "Los vídeos de los tuits que marcaste con ❤ en X. También salen en la fila «Xjing · Me gusta» del Inicio de Kino.", style: "caption" }
+  ];
+
+  var items = aItemsDeCarrusel(d.gustan, 30);
+  if (items.length) {
+    // ref «lk»: Kino dibuja el «Ver más» del carrusel hacia browse(lk).
+    kids.push({ type: "titleRail", title: "Me gusta", items: items, ref: "lk", key: "rail-fav" });
+  } else if (d.likesSinId) {
+    kids.push({
+      type: "emptyState",
+      title: "Falta el identificador de Me gusta",
+      text: "Xjing no pudo leer tus Me gusta: o le falta el código de su API o X rechazó la consulta. Toca el botón: lo vuelve a intentar (tarda unos segundos).",
+      icon: "heart"
+    });
+    kids.push({ type: "ElevatedButton", key: "descubrirBtn", labelText: "Buscar el identificador ahora", icon: "search", onPressed: { event: "descubrir", timeoutMs: 30000 } });
+  } else {
+    kids.push({
+      type: "emptyState",
+      title: "Nada por aquí todavía",
+      text: "Cuando marques vídeos con ❤ en X, aparecen aquí.",
+      icon: "heart"
+    });
+  }
+  kids.push({ type: "ElevatedButton", key: "gustanVentanaBtn", labelText: "Traer Me gusta por la ventana", icon: "open_in_new", onPressed: { event: "gustanVentana", timeoutMs: 30000 } });
+  kids.push({ type: "Text", text: "X niega a las apps la lista de Me gusta por su API sellada; la ventana abre tu cuenta en la web de X: espera a que se vean los vídeos: espera a que se vean los vídeos y toca Listo, y Xjing los lee de esa misma página.", style: "caption" });
+  kids.push({ type: "TextButton", key: "recargarFav", labelText: "Recargar", icon: "refresh", onPressed: { event: "recargar" } });
+  return kids;
+}
+
+function pestañaCuenta(d) {
+  var kids = [];
+  if (d.cuenta) {
+    kids.push({ type: "Text", text: "Conectado como @" + d.cuenta, style: "h4" });
+    kids.push({
+      type: "Text",
+      text: "Los vídeos se ven en las filas del Inicio de Kino o en las pestañas de esta pantalla; desde el reproductor puedes DESCARGAR el vídeo al aparato. Las fotos viven en la pestaña Fotos.",
+      style: "caption"
+    });
+    kids.push({ type: "TextButton", key: "corregirCuentaBtn", labelText: "No es mi cuenta: corregir", icon: "sync_problem", onPressed: { event: "confirmarCuenta", timeoutMs: 30000 } });
+  } else if (conSesion()) {
+    kids.push({ type: "Text", text: "Sesión puesta · cuenta por confirmar", style: "h4" });
+    kids.push({
+      type: "Text",
+      text: "Xjing tiene tu sesión, pero X no confirmó todavía QUIÉN eres: el nombre que antes aparecía aquí era el último autor de tus vídeos, no tu cuenta. Toca el botón y, en la ventana, ve hasta TUS Me gusta (foto ▸ Perfil ▸ Me gusta) y toca Listo ahí mismo.",
+      style: "caption"
+    });
+    kids.push({ type: "TextButton", key: "confirmarCuentaBtn", labelText: "Confirmar mi cuenta", icon: "verified", onPressed: { event: "confirmarCuenta", timeoutMs: 30000 } });
+  } else {
+    kids.push({
+      type: "emptyState",
+      title: "Sin sesión",
+      text: "Vincula tu cuenta en Ajustes ▸ Xjing ▸ Iniciar sesión en X para ver tu Inicio, tus Elementos guardados, tus Me gusta y tus fotos.",
+      icon: "person"
+    });
+  }
+  for (var dg = 0; dg < (d.diag || []).length; dg++) {
+    kids.push({ type: "Text", text: String(d.diag[dg]).slice(0, 200), style: "caption" });
+  }
+  kids.push({ type: "Divider" });
+  kids.push({ type: "TextButton", key: "recargarCta", labelText: "Recargar", icon: "refresh", onPressed: { event: "recargar", timeoutMs: 30000 } });
+  kids.push({ type: "TextButton", key: "limpiarCta", labelText: "Vaciar caché y catálogo", icon: "delete", onPressed: { event: "limpiar" } });
+  if (d.cuenta || conSesion()) {
+    kids.push({ type: "TextButton", key: "salirCta", labelText: "Cerrar sesión de X", icon: "lock", onPressed: { event: "salir" } });
+  }
+  return kids;
+}
+
+function pestañaInicio(d) {
+  var kids = [];
+  var rieles = 0;
+  if (d.siguiendo && d.siguiendo.length) { kids.push({ type: "titleRail", title: "Siguiendo de X", items: aItemsDeCarrusel(d.siguiendo), ref: "fw", key: "rail-fw" }); rieles++; }
+  if (d.inicio.length) { kids.push({ type: "titleRail", title: "Inicio de X", items: aItemsDeCarrusel(d.inicio), ref: "tl", key: "rail-i" }); rieles++; }
+  if (d.guardados.length) { kids.push({ type: "titleRail", title: "Elementos guardados", items: aItemsDeCarrusel(d.guardados), ref: "bm", key: "rail-g" }); rieles++; }
+  if (d.gustan.length) { kids.push({ type: "titleRail", title: "Me gusta", items: aItemsDeCarrusel(d.gustan), ref: "lk", key: "rail-m" }); rieles++; }
+  if (d.busqueda && d.busqueda.length) { kids.push({ type: "titleRail", title: "Búsqueda en X", items: aItemsDeCarrusel(d.busqueda), ref: "bs", key: "rail-b" }); rieles++; }
+  if (!rieles) {
+    kids.push({
+      type: "emptyState",
+      title: d.cuenta ? "Nada por aquí todavía" : "Sin sesión",
+      text: d.cuenta
+        ? "Toca «Recargar» para traer los vídeos de X; cuando traigan, aparecen aquí."
+        : "Vincula tu cuenta en Ajustes ▸ Xjing ▸ Iniciar sesión en X.",
+      icon: d.cuenta ? "info" : "person"
+    });
+  }
+  if (d.delRecuerdo) kids.push({ type: "Text", text: "Mostrando lo último guardado en el teléfono; toca Recargar para actualizar.", style: "caption" });
+  // Diagnóstico veraz: si una fuente falló, se ve aquí (lección Gallery 1.0.9).
+  for (var dg = 0; dg < (d.diag || []).length; dg++) {
+    kids.push({ type: "Text", text: String(d.diag[dg]).slice(0, 200), style: "caption" });
+  }
+  if (conSesion()) kids.push({ type: "TextButton", key: "buscarVentanaBtn", labelText: "Buscar en X por la ventana", icon: "search", onPressed: { event: "buscarVentana", timeoutMs: 30000 } });
+  kids.push({ type: "TextButton", key: "recargarIni", labelText: "Recargar", icon: "refresh", onPressed: { event: "recargar", timeoutMs: 30000 } });
+  return kids;
+}
+
+function pantallaReal(ctx) {
+  var s = (ctx && ctx.state) || {};
+  // La despensa ES el arranque: tras una actualización Kino abre la pantalla
+  // con state vacío y pintar 3 esqueletos eternos era un callejón sin salida
+  // (0.4.3 en el teléfono: «cargando» sin un solo botón). Se sirve el
+  // recuerdo y, si no hay, la pantalla vacía CON sus botones para arrancar.
+  var d = s.data || leerPantalla() || pantallaVacia();
+  if (!d.fotos) d.fotos = [];
+  if (!d.inicio) d.inicio = [];
+  if (!d.guardados) d.guardados = [];
+  if (!d.gustan) d.gustan = [];
+  if (!d.diag) d.diag = [];
+  var tab = s.tab === "fotos" ? "fotos" : s.tab === "favoritos" ? "favoritos" : s.tab === "cuenta" ? "cuenta" : "inicio";
+
+  // Visor de foto activo: su propio Scaffold con AppBar (truco de Gallery).
+  if (tab === "fotos" && d.fotos.length && typeof s.vista === "number") return pantallaFoto(s, d);
+
+  var cuerpo = [];
+  if (s.diagEvento) {
+    cuerpo.push({ type: "Text", text: "Diagnóstico: " + String(s.diagEvento).slice(0, 200), style: "caption" });
+  }
+  if (tab === "fotos") {
+    cuerpo = cuerpo.concat(pestañaFotos(d));
+  } else if (tab === "favoritos") {
+    cuerpo = cuerpo.concat(pestañaFavoritos(d));
+  } else if (tab === "cuenta") {
+    cuerpo = cuerpo.concat(pestañaCuenta(d));
+  } else {
+    cuerpo = cuerpo.concat(pestañaInicio(d));
+  }
+
+  return {
+    type: "Scaffold",
+    body: {
+      type: "SingleChildScrollView",
+      children: [{ type: "Column", gap: 12, padding: { bottom: 16 }, children: cuerpo }]
+    },
+    bottomNavigationBar: {
+      type: "NavigationBar",
+      items: [
+        { key: "inicio", icon: "home", label: "Inicio" },
+        { key: "favoritos", icon: "heart", label: "Favoritos" },
+        { key: "fotos", icon: "bookmark", label: "Fotos" },
+        { key: "cuenta", icon: "person", label: "Cuenta" }
+      ],
+      value: tab,
+      onChanged: "tab"
+    }
+  };
+}
+
+async function eventoReal(ev) {
+  var e = ev || {};
+  if (e.name === "tab") {
+    var v = e.value === "fotos" ? "fotos" : e.value === "favoritos" ? "favoritos" : e.value === "cuenta" ? "cuenta" : "inicio";
+    kino.log("tab →", v);
+    // (0.4.6) El parche de Kino tiene un tope de 64 KB (kino.d.ts): con la
+    // despensa dentro, Kino lo DESCARTABA en silencio y screen volvía a
+    // pintar INICIO siempre («solo carga el inicio»). La despensa ya no
+    // viaja: screen la lee del almacenamiento (lección 0.4.4).
+    var state = { tab: v, vista: null };
+    // (0.4.5) El cambio de pestaña pinta AL INSTANTE: cargar los Me gusta
+    // aquí metía una caminata de red (hasta ~27 s con X lenta y la API de
+    // Me gusta sellada) ANTES de pintar: «le doy y no pasa nada». Los Me
+    // gusta se traen con SU botón, por la ventana, y el refresco de fondo
+    // hace el resto.
+    return { state: state };
+  }
+  if (e.name === "open" || e.name === "recargar") {
+    if (e.name === "open") {
+      // Primero pintar, SIEMPRE (Gallery 1.0.4 en serio): abrir jamás toca la
+      // red, ni siquiera la primera vez. La red vive en el botón Recargar
+      // (30 s propios), en la pestaña Favoritos y en el trabajo de fondo.
+      var recuerdo = leerPantalla();
+      if (recuerdo) {
+        // (0.4.6) el aviso «lo último guardado» vive en la despensa del
+        // teléfono, no en el parche (tope de 64 KB).
+        recuerdo.delRecuerdo = true;
+        guardarPantalla(recuerdo);
+      }
+      return { state: { vista: null } };
+    }
+    try {
+      await cargarPantalla(); // guardarPantalla ya dejó la despensa en el teléfono
+      return { state: { vista: null } };
+    } catch (err) {
+      return {
+        state: { vista: null },
+        toast: { text: "No se pudo cargar X. Revisa la conexión y vuelve a intentar.", role: "error" }
+      };
+    }
+  }
+  if (e.name === "descubrir") {
+    try { await descubrirIds(); } catch (err) { /* el resultado manda */ }
+    try { kino.storage.remove(LIKES_BREAK_KEY); } catch (err2) { /* igual sirve */ }
+    try {
+      // (0.4.6) la «previa» viene del almacenamiento (el estado ya no lleva
+      // la despensa): reusar inicio/guardados evita re-caminarlos.
+      var data = await cargarPantalla(true, (e.state && e.state.data) || leerPantalla());
+      return {
+        state: { tab: "favoritos", vista: null },
+        toast: data.gustan.length
+          ? { text: "Me gusta listo.", role: "success" }
+          : { text: "X no dio el identificador; reintenta más tarde.", role: "warning" }
+      };
+    } catch (err) {
+      return { state: { diagEvento: String((err && err.message) || err).slice(0, 200) } };
+    }
+  }
+  if (e.name === "gustanVentana" || e.name === "buscarVentana") {
+    var porBusqueda = e.name === "buscarVentana";
+    var dV = (e.state && e.state.data) || leerPantalla() || pantallaVacia();
+    var tabV = porBusqueda ? "inicio" : "favoritos";
+    // El @handle del catálogo es EL ÚLTIMO AUTOR de los vídeos, no la cuenta
+    // de la persona: aquí se le pregunta a X quién es (verify_credentials)
+    // y, si no responde, se usa el handle ya confirmado; si no hay ninguno,
+    // la ventana misma la lleva a sus Me gusta.
+    var handleV = "";
+    if (!porBusqueda) {
+      try { handleV = await quienSoy(null, 6000) || ""; } catch (errQ) { handleV = ""; }
+      // (0.4.7 → 0.4.14) La cuenta guardada ya SOLO nace de caminos
+      // verificados (inicio de sesión, Confirmar mi cuenta por contenido,
+      // URL /<handle>/likes de verdad): con ella la ventana ABRE DIRECTO en
+      // los Me gusta propios. Si llegara a estar mal, el título de la página
+      // («(@cuenta)») lo delata abajo y NADA se guarda.
+      if (!handleV) handleV = cuentaGuardada();
+    }
+    if (!conSesion()) {
+      return { state: { vista: null, tab: tabV }, toast: { text: "Primero inicia sesión en Ajustes ▸ Xjing.", role: "error" } };
+    }
+    var opcionesV = porBusqueda ? {
+        url: X + "/explore",
+        title: "Busca en X vídeos; toca Listo cuando se vean",
+        collect: { html: true, finalUrl: true },
+        userAgent: "browser",
+        timeoutMs: 600000
+      } : handleV ? {
+        url: X + "/" + handleV + "/likes",
+        title: "Tus Me gusta: espera a que se vean los vídeos y toca Listo",
+        collect: { html: true, finalUrl: true },
+        userAgent: "browser",
+        timeoutMs: 600000
+      } : {
+        url: X + "/",
+        title: "Ve a TUS Me gusta: foto ▸ Perfil ▸ Me gusta; luego Listo",
+        collect: { html: true, finalUrl: true },
+        userAgent: "browser",
+        timeoutMs: 600000
+      };
+    var resV;
+    try {
+      resV = await abrirVentana(opcionesV);
+    } catch (errV) {
+      var codeV = errV && errV.code ? errV.code : "";
+      kino.log("ventana: abrir falló", codeV || String((errV && errV.message) || errV).slice(0, 80));
+      if (codeV === "busy" || codeV === "unavailable") {
+        return {
+          state: { vista: null, tab: tabV },
+          toast: { text: codeV === "busy" ? "Ya hay una ventana de X abierta: ciérrala y vuelve a intentar." : "Este aparato no pudo abrir la ventana de X.", role: "error" }
+        };
+      }
+      // Un reintento inmediato: la primera apertura del día a veces falla sola
+      // y a la segunda entra (0.4.1 en el teléfono: «No se pudo abrir la
+      // ventana de X» sin detalle ni segunda chance).
+      try {
+        resV = await abrirVentana(opcionesV);
+      } catch (errV2) {
+        kino.log("ventana: reabrir falló", errV2 && errV2.code);
+        return {
+          state: { vista: null, tab: tabV },
+          toast: { text: "No se pudo abrir la ventana de X" + (codeV ? " (" + codeV + ")" : "") + ". Cierra Xjing por completo, ábrelo de nuevo y reintenta.", role: "error" }
+        };
+      }
+    }
+    if (!resV || resV.status !== "done" || !resV.html) {
+      kino.log("ventana: estado", resV && resV.status);
+      return { state: { vista: null, tab: tabV }, toast: { text: "La ventana se cerró antes de llegar a TUS Me gusta: reintenta." } };
+    }
+    var urlV = resV.finalUrl ? String(resV.finalUrl).split("?")[0].split("#")[0] : "";
+    if (/i\/flow\/login/.test(urlV)) {
+      return { state: { vista: null, tab: tabV }, toast: { text: "La ventana llegó sin tu sesión: toca «Iniciar sesión» dentro de la ventana, entra a TU cuenta, ve a tus Me gusta y toca Listo.", role: "warning" } };
+    }
+    var estadoV = estadoInicialDe(resV.html);
+    var leidosV = estadoV ? itemsDeEstado(estadoV) : { items: [] };
+    // (0.4.13) Tope subido a 80 y Registro de lo que trajo la página: con
+    // una sola prueba se ve si la página llegó vacía (el estado de X no se
+    // actualizó al navegar por dentro) o si los Me gusta eran fotos.
+    var tituloV = (/<title[^>]*>([^<]*)<\/title>/i.exec(resV.html || "") || [])[1] || "";
+    var vids = soloVideos(leidosV.items).slice(0, 80);
+    kino.log("ventana: leyó", leidosV.items.length, "items,", vids.length, "vídeos ·", String(tituloV).slice(0, 50));
+    if (porBusqueda) {
+      dV.busqueda = vids;
+      guardarPantalla(dV);
+      return {
+        state: { vista: null, tab: "inicio" },
+        toast: vids.length
+          ? { text: vids.length + " vídeos de tu búsqueda.", role: "success" }
+          : { text: "La página no traía vídeos: espera a que se vean dentro de la ventana." }
+      };
+    }
+    // (0.4.14) ¿La página donde quedó la ventana es de verdad TUYA? El inicio
+    // de X («Historia / X») también trae vídeos: guardarlos como «Me gusta»
+    // era un error silencioso (log 02:12 y 03:10: el Listo se dio con el
+    // inicio en pantalla). Sin «(@cuenta)» en el título ni /likes en la
+    // dirección, NADA se guarda y se guía el camino.
+    var mTw = /\(@([A-Za-z0-9_]{1,15})\)/.exec(tituloV);
+    if (handleV && mTw && mTw[1] && mTw[1].toLowerCase() !== String(handleV).toLowerCase()) {
+      kino.log("ventana: Me gusta de otra cuenta", mTw[1], "esperado", handleV);
+      return { state: { vista: null, tab: "favoritos" }, toast: { text: "La ventana quedó en los Me gusta de @" + mTw[1] + ", que no parecen los tuyos: entra con tu foto (arriba a la izquierda) ▸ Perfil ▸ Me gusta y toca Listo ahí.", role: "warning" } };
+    }
+    if (!mTw && urlV.indexOf("/likes") < 0) {
+      kino.log("ventana: sin tus Me gusta en pantalla", urlV || "(sin dirección)", String(tituloV).slice(0, 40));
+      return { state: { vista: null, tab: "favoritos" }, toast: { text: vids.length ? "La ventana quedó en el inicio de X: eso no se guarda como Me gusta. Entra con tu foto (arriba a la izquierda) ▸ Perfil ▸ pestaña Me gusta, espera a que se vean los vídeos y toca Listo ahí." : "No llegaste a TUS Me gusta: dentro de la ventana, tu foto (arriba a la izquierda) ▸ Perfil ▸ pestaña Me gusta, espera a que se vean y toca Listo ahí.", role: "warning" } };
+    }
+    if (!vids.length) {
+      // La página no trajo vídeos: se conserva el Me gusta que ya había.
+      // (0.4.13) Si traía FOTOS, se lo decimos: esas quedan en la pestaña
+      // Fotos (el catálogo las guarda con foto: true desde la 0.1.2).
+      var fotosV = leidosV.items.length;
+      return { state: { vista: null, tab: "favoritos" }, toast: { text: fotosV > 0 ? "Tus Me gusta traían " + fotosV + " fotos (quedan en la pestaña Fotos) y ningún vídeo." : "La página no traía vídeos: espera a que se vean dentro de la ventana." } };
+    }
+    // El finalUrl de unos Me gusta vistos DENTRO de la sesión es la prueba
+    // más firme de quién es la persona: se corrige aquí mismo (0.4.2 guardó
+    // un @ajeno con el camino débil del perfil).
+    var mG = /x\.com\/(?:i\/u\/\d+\/)?@?([A-Za-z0-9_]{1,15})\/likes\/?$/.exec(urlV);
+    if (mG && mG[1] && mG[1] !== dV.cuenta) {
+      recordarCuenta(mG[1]);
+      dV.cuenta = mG[1];
+    }
+    if (!mG && mTw && mTw[1] && mTw[1] !== dV.cuenta) {
+      // (0.4.14) La página decía «(@cuenta)» aunque la dirección quedara
+      // congelada en la última recarga completa (lección 0.4.12).
+      recordarCuenta(mTw[1]);
+      dV.cuenta = mTw[1];
+    }
+    dV.gustan = vids;
+    dV.gustanCargado = true;
+    dV.likesSinId = false;
+    guardarPantalla(dV);
+    return { state: { vista: null, tab: "favoritos" }, toast: { text: vids.length + " vídeos traídos de tus Me gusta.", role: "success" } };
+  }
+  if (e.name === "confirmarCuenta") {
+    var dC = (e.state && e.state.data) || leerPantalla() || pantallaVacia();
+    var realC = "";
+    try { realC = await quienSoy(null, 8000) || ""; } catch (errC) { realC = ""; kino.log("confirmar: verify falló", errC && errC.code); }
+    // verify_credentials está sellado y el handle guardado puede estar
+    // envenenado con un @ajeno (0.4.2 en el teléfono: «Conectado como
+    // @forcea9999»): la palabra final la tiene la ventana, y SOLO se acepta
+    // si la página donde quedó la persona son SUS Me gusta.
+    if (!realC && conSesion()) {
+      try {
+        var resC = await abrirVentana({
+          url: X + "/home",
+          title: "Llega a TUS Me gusta: foto ▸ Perfil ▸ Me gusta; luego Listo",
+          collect: { html: true, finalUrl: true },
+          userAgent: "browser",
+          timeoutMs: 600000
+        });
+        var urlC = resC && resC.status === "done" && resC.finalUrl ? String(resC.finalUrl).split("?")[0].split("#")[0] : "";
+        if (/i\/flow\/login/.test(urlC)) {
+          return { state: { vista: null, tab: "cuenta" }, toast: { text: "La ventana llegó sin tu sesión: toca «Iniciar sesión» dentro de la ventana, entra a TU cuenta y vuelve a intentar.", role: "warning" } };
+        }
+        // (0.4.12) La dirección de la ventana se QUEDA CONGELADA en la última
+        // recarga completa: X navega por dentro y Kino no ve esos cambios
+        // (log 16:29:37: «closed x.com/home» ESTANDO en los Me gusta). La
+        // palabra final la tiene el CONTENIDO de la página: el título de un
+        // perfil trae «(@cuenta)» y TU perfil trae «Editar perfil» (el de
+        // los demás trae «Seguir»). La URL solo se usa si Kino sí la trajo.
+        var htmlC = resC && typeof resC.html === "string" ? resC.html : "";
+        var tituloC = htmlC ? ((/<title[^>]*>([^<]*)<\/title>/i.exec(htmlC) || [])[1] || "") : "";
+        var mC = /x\.com\/(?:i\/u\/\d+\/)?@?([A-Za-z0-9_]{1,15})\/likes\/?$/.exec(urlC);
+        var mT = /\(@([A-Za-z0-9_]{1,15})\)/.exec(tituloC);
+        var propioC = htmlC.indexOf("Editar perfil") >= 0 || htmlC.indexOf("Edit profile") >= 0;
+        if (mC && mC[1]) realC = mC[1];
+        else if (mT && mT[1] && propioC) {
+          kino.log("ventana: perfil propio en pantalla", mT[1], urlC || "(dirección congelada)");
+          realC = mT[1];
+        }
+        else if (mT && mT[1]) {
+          kino.log("ventana: perfil ajeno", mT[1], urlC);
+          return { state: { vista: null, tab: "cuenta" }, toast: { text: "La ventana quedó en el perfil de @" + mT[1] + ", que no parece el tuyo: entra con tu foto (arriba a la izquierda) ▸ Perfil y toca Listo ahí.", role: "warning" } };
+        }
+        else if (htmlC) {
+          kino.log("ventana: sin tu perfil en pantalla", urlC || "(sin dirección)", tituloC.slice(0, 40));
+          return { state: { vista: null, tab: "cuenta" }, toast: { text: "No vi TU perfil en la ventana: entra con tu foto (arriba a la izquierda) ▸ Perfil ▸ Me gusta y toca Listo ahí.", role: "warning" } };
+        }
+      } catch (errW) {
+        kino.log("confirmar: ventana falló", errW && errW.code);
+        // (0.4.7) JAMÁS re-confirmar la cuenta guardada aquí: era el camino
+        // por el que el @ajeno se volvía a sellar solo («al darle en No es
+        // mi cuenta, marca esa por default»).
+      }
+    }
+    if (realC) {
+      recordarCuenta(realC);
+      dC.cuenta = realC;
+      guardarPantalla(dC);
+      return { state: { vista: null, tab: "cuenta" }, toast: { text: "Tu cuenta es @" + realC + ".", role: "success" } };
+    }
+    // (0.4.7) la persona acaba de afirmar que la cuenta guardada NO es la
+    // suya: se la quitamos en vez de servirle el mismo @ajeno de nuevo.
+    kino.storage.remove(ACCOUNT_KEY);
+    dC.cuenta = "";
+    guardarPantalla(dC);
+    return { state: { vista: null, tab: "cuenta" }, toast: { text: "No pude confirmar tu cuenta ahora: quité la que estaba guardada. Toca «Confirmar mi cuenta» y llega hasta TUS Me gusta en la ventana.", role: "warning" } };
+  }
+  if (e.name === "openFoto") {
+    var ix = parseInt(e.arg, 10);
+    if (isNaN(ix) || ix < 0) ix = 0;
+    return { state: { vista: ix } };
+  }
+  if (e.name === "cerrarFoto") return { state: { vista: null } };
+  if (e.name === "fotoNext" || e.name === "fotoPrev") {
+    var d = (e.state && e.state.data) || leerPantalla() || pantallaVacia();
+    var n = d && d.fotos ? d.fotos.length : 0;
+    if (!n) return null;
+    var actual = typeof e.state.vista === "number" ? e.state.vista : 0;
+    var nuevo = e.name === "fotoNext" ? (actual + 1) % n : (actual - 1 + n) % n;
+    return { state: { vista: nuevo } };
+  }
+  if (e.name === "shareImg") return { share: { key: "shareImg" } };
+  if (e.name === "masFotos") {
+    try {
+      var antesF = fotosDelCatalogo(2000).length;
+      // Los cursores del día se REUSAN: recomenzar siempre por la primera
+      // página relee fotos ya guardadas y la prensa apenas rinde (lección
+      // 0.4.1 en el teléfono: «1 fotos nuevas» con el Inicio ya caminado).
+      var cursorF = kino.storage.get(CURSOR_HOME_KEY) || null;
+      var cursorB = kino.storage.get(CURSOR_BM_KEY) || null;
+      // Camina el Inicio (hasta 4 páginas) y después los Elementos guardados
+      // (hasta 4): las fotos de verdad viven en lo guardado. Máximo 12 fotos
+      // nuevas por prensa. Una página sin nuevas NO corta la caminata.
+      for (var vf = 0; vf < 4 && fotosDelCatalogo(2000).length - antesF < 12; vf++) {
+        var pagF = null;
+        try { pagF = await paginaInicio(cursorF, { count: 40, timeoutMs: 9000 }); } catch (errHF) {
+          kino.log("masFotos: home", errHF && errHF.code);
+        }
+        if (!pagF && cursorF) {
+          cursorF = null;
+          try { pagF = await paginaInicio(null, { count: 40, timeoutMs: 9000 }); } catch (errHF2) { kino.log("masFotos: home 1a", errHF2 && errHF2.code); }
+        }
+        if (!pagF) break;
+        var leidaF = paginaAItems(pagF, "HomeTimeline");
+        cursorF = leidaF.next || null;
+        try { kino.storage.set(CURSOR_HOME_KEY, cursorF || ""); } catch (eSF) { /* sin cursor igual sigue */ }
+        if (!cursorF) break;
+      }
+      var delInicio = fotosDelCatalogo(2000).length - antesF;
+      for (var vb = 0; vb < 4 && fotosDelCatalogo(2000).length - antesF < 12; vb++) {
+        var pagB = null;
+        try { pagB = await paginaGuardados(cursorB, { count: 40, timeoutMs: 9000 }); } catch (errPB) {
+          kino.log("masFotos: guardados", errPB && errPB.code);
+        }
+        if (!pagB && cursorB) {
+          cursorB = null;
+          try { pagB = await paginaGuardados(null, { count: 40, timeoutMs: 9000 }); } catch (errPB2) { kino.log("masFotos: guardados 1a", errPB2 && errPB2.code); }
+        }
+        if (!pagB) break;
+        var leidaB = paginaAItems(pagB, "Bookmarks");
+        cursorB = leidaB.next || null;
+        try { kino.storage.set(CURSOR_BM_KEY, cursorB || ""); } catch (eSB) { /* sin cursor igual sigue */ }
+        if (!cursorB) break;
+      }
+      var dataF = (e.state && e.state.data) || leerPantalla() || pantallaVacia();
+      dataF.fotos = fotosDelCatalogo(120);
+      // (0.4.6) la despensa viaja por el ALMACENAMIENTO, no por el parche.
+      guardarPantalla(dataF);
+      var ganadas = fotosDelCatalogo(2000).length - antesF;
+      if (delInicio < 0) delInicio = 0;
+      if (delInicio > ganadas) delInicio = ganadas;
+      kino.log("masFotos", ganadas + " nuevas (inicio " + delInicio + ", guardados " + (ganadas - delInicio) + ")");
+      return {
+        state: { tab: "fotos", vista: null },
+        toast: { text: ganadas > 0 ? ganadas + " fotos nuevas (Inicio " + delInicio + " · Guardados " + (ganadas - delInicio) + ")." : "X no trajo fotos nuevas ahora; más tarde camina más hondo." }
+      };
+    } catch (errF) {
+      kino.log("masFotos: fallo", errF && errF.code);
+      return {
+        state: { tab: "fotos", vista: null },
+        toast: { text: "No se pudo traer más fotos ahora.", role: "error" }
+      };
+    }
+  }
+  if (e.name === "limpiar") {
+    kino.storage.remove(MEDIA_KEY);
+    kino.storage.remove(CATALOG_KEY);
+    kino.storage.remove(PANTALLA_KEY);
+    return { state: { vista: null }, toast: { text: "Caché y catálogo vaciados." } };
+  }
+  if (e.name === "salir") {
+    try { kino.cookies.clear(); } catch (err) { /* algunos aparatos no lo tienen */ }
+    kino.storage.remove(ACCOUNT_KEY);
+    kino.storage.remove(MEDIA_KEY);
+    kino.storage.remove(CATALOG_KEY);
+    kino.storage.remove(PANTALLA_KEY);
+    return { state: { tab: "cuenta", vista: null }, toast: { text: "Sesión de X cerrada en este plugin." } };
+  }
+  return null;
+}
+
+// Wrappers de diagnóstico (el «instrumento» de Gallery 1.2.0): si algo
+// revienta, el teléfono muestra el error real en vez de la página genérica.
+export function screen(ctx) {
+  try {
+    return pantallaReal(ctx);
+  } catch (e) {
+    kino.log("pantalla falló", String((e && e.message) || e).slice(0, 120));
+    return {
+      type: "Scaffold",
+      body: {
+        type: "SingleChildScrollView",
+        children: [{
+          type: "Column", gap: 8, padding: 16, children: [
+            { type: "Text", text: "Xjing no pudo pintar la pantalla", style: "h5" },
+            { type: "Text", text: String((e && e.message) || e).slice(0, 400), style: "caption" },
+            { type: "Text", text: String((e && e.stack) || "").slice(0, 700), style: "caption" }
+          ]
+        }]
+      }
+    };
+  }
+}
+
+export async function screenEvent(ev) {
+  try {
+    var ans = await eventoReal(ev);
+    // (0.4.6) Canario del tope de 64 KB del parche de Kino: si un parche
+    // vuelve a engordar, el Registro lo grita en vez de Kino callarlo.
+    try {
+      var bytes = ans && ans.state ? JSON.stringify(ans.state).length : 0;
+      if (bytes > 60000) kino.log("parche grande", (ev && ev.name) || "?", String(bytes));
+    } catch (eL) { /* solo diagnóstico */ }
+    return ans;
+  } catch (e) {
+    kino.log("evento falló", (ev && ev.name) || "?", String((e && e.message) || e).slice(0, 120));
+    return { state: { diagEvento: String((e && e.message) || e).slice(0, 200) } };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Trabajo en segundo plano (capability "schedule", manifest jobs): refresca
+// el Inicio, los guardados y los Me gusta para que la búsqueda local tenga
+// material fresco.
+// Límites del job: 20 s, 10 peticiones y 256 KB escritos por corrida — por
+// eso el catálogo solo se reescribe cuando llegó algo nuevo.
+// ---------------------------------------------------------------------------
+
+export async function job(ctx) {
+  if (!cadenaCookies() || !conSesion()) return;
+  var idSigJ = idsConsulta().HomeLatest;
+  var colas = await Promise.allSettled([
+    paginaInicio(null, { count: 40, timeoutMs: 9000 }),
+    paginaGuardados(null, { count: 40, timeoutMs: 9000 }),
+    idSigJ ? paginaSiguiendo(null, { count: 40, timeoutMs: 9000 }) : Promise.resolve(null),
+    paginaMeGusta(null, { count: 40, timeoutMs: 9000 })
+  ]);
+  var fuentes = ["HomeTimeline", "Bookmarks", "HomeLatestTimeline", "Likes"];
+  var clavesJ = ["inicio", "guardados", "siguiendo", "gustan"];
+  var dataJ = {
+    cuenta: cuentaGuardada(),
+    inicio: [], guardados: [], gustan: [], siguiendo: [], fotos: fotosDelCatalogo(120),
+    diag: [], likesSinId: !idsConsulta().Likes || likesEnPausa(),
+    gustanCargado: colas[3].status === "fulfilled" && !!colas[3].value
+  };
+  // Los Me gusta de la ventana también sobreviven al trabajo de fondo.
+  var recuerdoJ = leerPantalla();
+  if (recuerdoJ && recuerdoJ.gustan && recuerdoJ.gustan.length) {
+    dataJ.gustan = recuerdoJ.gustan;
+    dataJ.gustanCargado = true;
+  }
+  // (0.4.14) Presupuesto de escritura del job (256 KB por corrida): la
+  // despensa PRIMERO y el catálogo UNA sola vez al final, con todo el lote
+  // junto. Antes cada página reescribía el catálogo entero y la corrida se
+  // quedaba sin presupuesto a la mitad (log 03:11:28).
+  catalogoAplazado = [];
+  var total = 0;
+  try {
+    for (var i = 0; i < colas.length; i++) {
+      if (colas[i].status !== "fulfilled" || !colas[i].value) continue;
+      try {
+        var leida = paginaAItems(colas[i].value, fuentes[i]);
+        dataJ[clavesJ[i]] = soloVideos(leida.items).slice(0, 20);
+        total += leida.items.length;
+      } catch (e) {
+        kino.log("job:", e && e.code);
+      }
+    }
+    guardarPantalla(dataJ);
+    var loteJ = catalogoAplazado;
+    catalogoAplazado = null;
+    if (loteJ.length) sumarCatalogo(loteJ);
+  } finally {
+    catalogoAplazado = null;
+  }
+  kino.log("job:", total + " títulos al día");
+}
+
