@@ -1,6 +1,75 @@
 // XJING — X (Twitter) dentro de Kino · por Susejing
 // v0.2.1 «EL INICIO VIVO + EL TRUCO DE GALLERY»
 //
+//
+// Cambios 0.4.17 «EL CANDADO DE TELEGRAM»: Xjing solo funciona para quien
+// está en el grupo de Kino en Telegram (t.me/Kinoapptv). Kino lo exige al
+// instalar/actualizar (capacidad «identity»); la pantalla propia verifica
+// con kino.identity y guarda la verificación una vez por aparato. Sin ella
+// no hay Inicio, búsqueda, guardados ni reproducción.
+
+// ── El candado de Telegram (capacidad «identity», Kino 0.9.77+) ───────────────
+// Xjing solo funciona para quien está en el grupo de Kino en Telegram
+// (t.me/Kinoapptv). Kino mismo lo exige al instalar o actualizar este plugin,
+// y aquí se verifica con kino.identity desde la pantalla propia: la
+// verificación es una vez por aparato y queda guardada en el almacen del
+// plugin; sin ella, el contenido (Inicio, búsqueda, fichas, reproducción)
+// queda cerrado con un mensaje que dice cómo activarlo.
+var SJTG_GRUPO = 'https://t.me/Kinoapptv';
+var SJTG_KEY = 'sjTg:xjing:v1';
+var SJTG_NOMBRE = 'Xjing';
+function sjTgOk() {
+  try { var v = JSON.parse(kino.storage.get(SJTG_KEY) || 'null'); return !!(v && typeof v.id === 'string' && v.id); } catch (e) { return false; }
+}
+function sjTgGuardar(id) {
+  try { kino.storage.set(SJTG_KEY, JSON.stringify({ at: Date.now(), id: String(id) })); } catch (e) { /* almacen lleno: se vuelve a verificar */ }
+}
+async function sjTgVerificar() {
+  try {
+    if (typeof kino.identity !== 'object' || !kino.identity || typeof kino.identity.telegram !== 'function') return { ok: false, razon: 'antigua' };
+    var quien = await kino.identity.telegram();
+    if (quien && typeof quien.id === 'string' && quien.id) { sjTgGuardar(quien.id); return { ok: true }; }
+    return { ok: false, razon: 'rara' };
+  } catch (e) {
+    var c = e && e.code ? String(e.code) : '';
+    if (c === 'permission_denied') return { ok: false, razon: 'permiso' };
+    if (c === 'not_available') return { ok: false, razon: 'vincular' };
+    if (c === 'rate_limited') return { ok: false, razon: 'calma' };
+    return { ok: false, razon: 'otro' };
+  }
+}
+function sjTgPorton() {
+  return kino.error('auth_required', SJTG_NOMBRE + ': sin verificar en Telegram', { userMessage: SJTG_NOMBRE + ' solo funciona estando en el grupo de Kino en Telegram. Abre ' + SJTG_NOMBRE + ' desde el menú y toca «Verificar ahora» para activarlo.' });
+}
+function sjTgVista(razon) {
+  var t = {
+    antigua: ['Este Kino es muy viejo para verificar Telegram: actualiza Kino y vuelve a abrir ' + SJTG_NOMBRE + '.', 'This Kino is too old to verify Telegram: update Kino and reopen ' + SJTG_NOMBRE + '.'],
+    vincular: ['Vincula tu Telegram en Kino para usar ' + SJTG_NOMBRE + ': se abre la hoja de Kino, el bot te invita al grupo y, al volver, toca «Verificar ahora».', 'Link your Telegram in Kino to use ' + SJTG_NOMBRE + ": Kino's sheet opens, the bot invites you to the group, then tap \"Verify now\"."],
+    permiso: ['Activa «Dejar que sepa mi usuario de Telegram» en Ajustes ▸ ' + SJTG_NOMBRE + ' y toca «Verificar ahora».', 'Turn on "Let it know my Telegram user" in Settings ▸ ' + SJTG_NOMBRE + ' and tap "Verify now".'],
+    calma: ['Kino pide un momento de calma: espera un poco y vuelve a tocar «Verificar ahora».', 'Kino asks for a moment: wait a bit and tap "Verify now" again.'],
+    otro: ['No se pudo verificar ahora: revisa tu internet y vuelve a tocar «Verificar ahora».', 'Could not verify now: check your internet and tap "Verify now" again.'],
+    rara: ['Kino no entregó la identidad completa: vuelve a tocar «Verificar ahora».', 'Kino did not return a full identity: tap "Verify now" again.']
+  }[razon] || ['Este plugin solo funciona estando en el grupo de Kino en Telegram.', "This plugin only works for members of Kino's Telegram group."];
+  var botones = [
+    { type: 'ElevatedButton', key: 'sjTgVerificarBtn', icon: 'check_circle', labelText: 'Verificar ahora', labelTextEn: 'Verify now', onPressed: { event: 'sjTgVerificar' } },
+    { type: 'Button', key: 'sjTgUnirmeBtn', variant: 'secondary', labelText: 'Unirme al grupo de Kino', labelTextEn: "Join Kino's group", onPressed: { go: { url: { href: SJTG_GRUPO, title: 'Vas a salir al grupo de Telegram de Kino' } } } }
+  ];
+  try {
+    if (typeof kino.pluginApiVersion === 'number' && kino.pluginApiVersion >= 29) {
+      botones.push({ type: 'Button', key: 'sjTgRelinkBtn', variant: 'secondary', labelText: 'Pantalla de Telegram de Kino', labelTextEn: 'Kino Telegram screen', onPressed: { go: { relinkTelegram: true } } });
+    }
+  } catch (e) { /* sin pluginApiVersion: los otros dos botones bastan */ }
+  return {
+    type: 'Scaffold', key: 'sjTgCandado',
+    body: { type: 'SingleChildScrollView', key: 'sjTgScroll', children: [{ type: 'Column', key: 'sjTgCol', mainAxisAlignment: 'center', crossAxisAlignment: 'center', padding: 24, gap: 14, children: [
+      { type: 'Icon', key: 'sjTgIcono', name: 'send', color: 'primary' },
+      { type: 'Text', key: 'sjTgTitulo', style: 'h3', text: 'Verificación de Telegram', textEn: 'Telegram verification' },
+      { type: 'Text', key: 'sjTgMsj', style: 'p', text: t[0], textEn: t[1] },
+      { type: 'Text', key: 'sjTgNota', style: 'caption', color: 'muted', text: 'Es una sola vez en este aparato. El plugin usa la identidad de Kino para comprobar que estás en el grupo de Telegram de Kino (t.me/Kinoapptv).', textEn: "Just once on this device. The plugin uses Kino's identity to check that you are in Kino's Telegram group (t.me/Kinoapptv)." },
+      { type: 'Column', key: 'sjTgBotones', gap: 10, crossAxisAlignment: 'center', children: botones }
+    ] }] }
+  };
+}
 // Cambios 0.4.6 (teléfono, 0.4.5: «solo carga el inicio; las demás pestañas
 // no hacen nada», con «tab → …» en el Registro y ni un solo fallo):
 //   · CAUSA RAÍZ: cada respuesta de evento metía la DESPENSA ENTERA en el
@@ -1569,6 +1638,7 @@ export async function validateSettings(valores) {
 // ---------------------------------------------------------------------------
 
 export async function home() {
+  if (!sjTgOk()) throw sjTgPorton();
   var handle = cuentaGuardada();
 
   if (!conSesion()) {
@@ -1646,6 +1716,7 @@ function filasDesdePantalla(p, handle) {
 }
 
 export async function browse(ref, cursor) {
+  if (!sjTgOk()) throw sjTgPorton();
   exigirSesion();
   var esInicio = ref === "tl" || ref === "inicio";
   var esGuardados = ref === "bm" || ref === "guardados";
@@ -1692,6 +1763,7 @@ export async function browse(ref, cursor) {
 }
 
 export async function search(query) {
+  if (!sjTgOk()) throw sjTgPorton();
   var texto = query && typeof query.q === "string" ? query.q.trim() : "";
   if (!texto) return [];
   var palabras = texto.toLowerCase().split(/\s+/).filter(function (w) { return w.length > 0; });
@@ -1744,6 +1816,7 @@ export async function search(query) {
 // ---------------------------------------------------------------------------
 
 export async function resolve(ref) {
+  if (!sjTgOk()) throw sjTgPorton();
   exigirSesion();
   var m = /^t:(\d{1,25}):(\d{1,2})$/.exec(String(ref || ""));
   if (!m) throw kino.error("not_found", "ref " + String(ref).slice(0, 40));
@@ -2534,6 +2607,7 @@ async function eventoReal(ev) {
 // Wrappers de diagnóstico (el «instrumento» de Gallery 1.2.0): si algo
 // revienta, el teléfono muestra el error real en vez de la página genérica.
 export function screen(ctx) {
+  if (!sjTgOk()) return sjTgVista(ctx && ctx.state && ctx.state.sjTgRazon);
   try {
     return pantallaReal(ctx);
   } catch (e) {
@@ -2555,6 +2629,12 @@ export function screen(ctx) {
 }
 
 export async function screenEvent(ev) {
+  var nmTg = ev && ev.name;
+  if (nmTg === 'sjTgVerificar') {
+    const rTg = await sjTgVerificar();
+    return rTg.ok ? { go: { screen: {} } } : { state: { sjTgRazon: rTg.razon } };
+  }
+  if (!sjTgOk()) return { state: { sjTgRazon: (ev && ev.state || {}).sjTgRazon || 'candado' } };
   try {
     var ans = await eventoReal(ev);
     // (0.4.6) Canario del tope de 64 KB del parche de Kino: si un parche
@@ -2579,7 +2659,8 @@ export async function screenEvent(ev) {
 // ---------------------------------------------------------------------------
 
 export async function job(ctx) {
-  if (!cadenaCookies() || !conSesion()) return;
+  if (!cadenaCookies() || !conSesion()) return;  if (!sjTgOk()) return;
+
   var idSigJ = idsConsulta().HomeLatest;
   var colas = await Promise.allSettled([
     paginaInicio(null, { count: 40, timeoutMs: 9000 }),
