@@ -2,6 +2,10 @@
 // v0.2.1 «EL INICIO VIVO + EL TRUCO DE GALLERY»
 //
 //
+// Cambios 0.4.18 «EL INICIO SILENCIOSO»: sin verificar, el Inicio de Kino ya no
+// muestra el error «no cargó»: una fila guía dice cómo verificar y el «Ver más»
+// calla (browse vacío). El candado vive en la pantalla propia, igual que siempre.
+//
 // Cambios 0.4.17 «EL CANDADO DE TELEGRAM»: Xjing solo funciona para quien
 // está en el grupo de Kino en Telegram (t.me/Kinoapptv). Kino lo exige al
 // instalar/actualizar (capacidad «identity»); la pantalla propia verifica
@@ -1638,7 +1642,14 @@ export async function validateSettings(valores) {
 // ---------------------------------------------------------------------------
 
 export async function home() {
-  if (!sjTgOk()) throw sjTgPorton();
+  if (!sjTgOk()) {
+    return [{
+      id: "sjtg",
+      title: "Xjing: verifica tu Telegram para ver su contenido (ábrela y toca «Verificar ahora»)",
+      genre: "entretenimiento",
+      items: []
+    }];
+  }
   var handle = cuentaGuardada();
 
   if (!conSesion()) {
@@ -1716,7 +1727,7 @@ function filasDesdePantalla(p, handle) {
 }
 
 export async function browse(ref, cursor) {
-  if (!sjTgOk()) throw sjTgPorton();
+  if (!sjTgOk()) return { items: [] };
   exigirSesion();
   var esInicio = ref === "tl" || ref === "inicio";
   var esGuardados = ref === "bm" || ref === "guardados";
