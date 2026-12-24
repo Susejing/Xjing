@@ -1,8 +1,8 @@
 {
   "id": "xjing",
   "name": "Xjing",
-  "version": "0.4.18",
-  "apiVersion": 20,
+  "version": "0.4.19",
+  "apiVersion": 28,
   "entry": "plugin.js",
   "icon": "icon.png",
   "description": "X (Twitter) dentro de Kino. Inicia sesión y mira los vídeos de tu Inicio, tus Elementos guardados y tus Me gusta con URL fresca, descarga vídeos al aparato y mira las fotos de tus publicaciones en su cuadrícula, con visor con zoom y guardado de imagen. Busca en todo X. Para tus Me gusta y la búsqueda, Xjing abre la ventana de X y lee lo que su propia web muestra.",
@@ -36,7 +36,8 @@
     "storageLarge",
     "screen",
     "download",
-    "identity"
+    "identity",
+    "vault"
   ],
   "screen": {
     "label": "Xjing",
@@ -166,6 +167,6 @@
   ],
   "signature": {
     "authorKey": "be399eb52081ebfee672d8dc768ee2ddb3c141a0fd55f8238c8c2290add57e7a",
-    "value": "b411889dd8e6c3073969d1eef2651b89417cd544a9bdeb3b80d7c7e524cbd5dbec2b02983dbde37b3c2e4e08ae75c9c43dec0ecf38fa831d636c395cd241ca0f"
+    "value": "2b4e3a5854a319fd68a3b600fa65f9aea741e7f46129771a0c6fd42d87d29268ad8919f67ac944a6c513518e8b164a404a40265676452f312f53a797bfd1990a"
   }
 }
