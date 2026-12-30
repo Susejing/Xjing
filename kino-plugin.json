@@ -1,7 +1,7 @@
 {
   "id": "xjing",
   "name": "Xjing",
-  "version": "0.4.19",
+  "version": "0.4.20",
   "apiVersion": 28,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -167,6 +167,6 @@
   ],
   "signature": {
     "authorKey": "be399eb52081ebfee672d8dc768ee2ddb3c141a0fd55f8238c8c2290add57e7a",
-    "value": "2b4e3a5854a319fd68a3b600fa65f9aea741e7f46129771a0c6fd42d87d29268ad8919f67ac944a6c513518e8b164a404a40265676452f312f53a797bfd1990a"
+    "value": "37267eeec18c1a76e4a85cb0be9654cab9270cf4101d58aaa4d7dc5b5f34ca3442167ce1e6da72b3025a90506d74e9046e9dd47588d850858e835c7dd3e5eb08"
   }
 }

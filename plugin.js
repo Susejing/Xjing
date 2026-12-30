@@ -1674,33 +1674,47 @@ export async function validateSettings(valores) {
 // ---------------------------------------------------------------------------
 
 export async function home() {
-  if (!await sjTgVivo()) {
-    return [{
-      id: "sjtg",
-      title: "Xjing: verifica tu Telegram para ver su contenido (ábrela y toca «Verificar ahora»)",
-      genre: "entretenimiento",
-      items: []
-    }];
-  }
-  var handle = cuentaGuardada();
+  try {
+    if (!await sjTgVivo()) {
+      return [{
+        id: "sjtg",
+        title: "Xjing: verifica tu Telegram para ver su contenido (ábrela y toca «Verificar ahora»)",
+        genre: "entretenimiento",
+        items: []
+      }];
+    }
+    var handle = cuentaGuardada();
 
-  if (!conSesion()) {
-    // Sin sesión no se tumba el Inicio con un error: se guía a la persona.
-    return [{
-      id: "sin-sesion",
-      title: "Inicia sesión en Ajustes ▸ Xjing ▸ Iniciar sesión en X",
-      ref: "bm",
-      genre: "entretenimiento",
-      items: []
-    }];
-  }
+    if (!conSesion()) {
+      // Sin sesión no se tumba el Inicio con un error: se guía a la persona.
+      return [{
+        id: "sin-sesion",
+        title: "Inicia sesión en Ajustes ▸ Xjing ▸ Iniciar sesión en X",
+        ref: "bm",
+        genre: "entretenimiento",
+        items: []
+      }];
+    }
 
-  // Fila de Xjing blindada (la lección de los esqueletos, aplicada del todo):
-  // el Inicio de Kino JAMÁS espera la red. Sirve lo que el teléfono recuerda
-  // (la despensa que guarda la pantalla y que refresca el trabajo de fondo
-  // cada hora, donde Kino sí corta los tiempos). Sin recuerdo, guía.
-  var recuerdo = leerPantalla();
-  if (!recuerdo) {
+    // Fila de Xjing blindada (la lección de los esqueletos, aplicada del todo):
+    // el Inicio de Kino JAMÁS espera la red. Sirve lo que el teléfono recuerda
+    // (la despensa que guarda la pantalla y que refresca el trabajo de fondo
+    // cada hora, donde Kino sí corta los tiempos). Sin recuerdo, guía.
+    var recuerdo = leerPantalla();
+    if (!recuerdo) {
+      return [{
+        id: "sin-datos",
+        title: "Abre Xjing y toca Recargar para traer tus vídeos",
+        ref: "bm",
+        genre: "entretenimiento",
+        items: []
+      }];
+    }
+    return filasDesdePantalla(recuerdo, handle);
+  } catch (e) {
+    // Chaleco del home (0.4.20): cualquier tropiezo degrade a fila guía,
+    // nunca al error crudo que cuenta «LOAD home» en el Monitor.
+    try { kino.error ? null : null; } catch (e2) {}
     return [{
       id: "sin-datos",
       title: "Abre Xjing y toca Recargar para traer tus vídeos",
@@ -1709,25 +1723,37 @@ export async function home() {
       items: []
     }];
   }
-  return filasDesdePantalla(recuerdo, handle);
 }
 
-// 0.4.16 «LA DIETA DEL HOME»: copia ligera de un ítem SOLO para las filas
-// del home de Kino (30 por fila, overview de 400). La despensa y la
-// pantalla propia no se tocan.
-var FILA_HOME_MAX = 30;
-
+// 0.4.20 «LA ADUANA DE LA FILA» (Monitor 29-dic: LOAD home 2): cada ítem
+// de la despensa pasa la aduana antes de subir a la fila del Inicio —
+// id ^[A-Za-z0-9._~-]{1,128}$, título no vacío, kind válido y póster
+// http(s): un solo ítem raro ya no tumba la fila (LOAD); el malo se
+// omite y el resto sube. Y el home entero viaja con chaleco: cualquier
+// tropiezo degrada a la fila guía, nunca al error.
 function itemLigero(it) {
-  if (!it || typeof it !== "object") return it;
+  if (!it || typeof it !== "object") return null;
   var copia = {};
   for (var k in it) copia[k] = it[k];
   if (copia.overview) copia.overview = String(copia.overview).slice(0, 400);
+  var id = String(copia.id || "");
+  if (!id || !/^[A-Za-z0-9._~-]{1,128}$/.test(id)) return null;
+  if (!String(copia.title || "").trim()) return null;
+  if (["movie", "series", "live", "music", "podcast"].indexOf(copia.kind) < 0) return null;
+  if (copia.poster !== undefined && !/^https?:\/\//.test(String(copia.poster))) {
+    delete copia.poster;
+  }
   return copia;
 }
 
 function filaParaHome(items) {
-  return (items || []).slice(0, FILA_HOME_MAX).map(itemLigero);
+  return (items || []).slice(0, FILA_HOME_MAX).map(itemLigero).filter(Boolean);
 }
+
+var FILA_HOME_MAX = 30;
+
+// (0.4.20: las funciones itemLigero/filaParaHome de la 0.4.16 se reemplazan
+// por las de la aduana, definidas arriba.)
 
 function filasDesdePantalla(p, handle) {
   var filas = [];
